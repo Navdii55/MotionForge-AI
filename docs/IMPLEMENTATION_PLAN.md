@@ -1,0 +1,24 @@
+# MotionForge AI — Implementation Plan
+
+Each phase requires tests, a concise change summary, actual results and user approval before advancing. Use incremental Codex prompts; read docs first, preserve approved UI, avoid unrelated refactors. Estimates are provisional (roughly 6–10 weeks, potentially longer for retargeting).
+
+| Phase | Work | Exit gate |
+|---|---|---|
+| 0 | Approve docs; scaffold repo; verify Python/Node and camera; generate AI Studio frontend | Docs approved, frontend builds, preview clearly labeled, environment checks pass |
+| 1 | Python capture and MediaPipe body tracking | Webcam and video work, 33 landmarks, no-person handling, camera release tests |
+| 2 | Canonical coordinates and 3D skeleton | Axis/handedness tests, orbit viewer, valid bone hierarchy |
+| 3 | Confidence, One Euro filter, rotations | Synthetic rotation tests, measured jitter improvement and delay reported |
+| 4 | FastAPI, worker, MJPEG, WebSocket | API contract tests, bounded queues, disconnect and shutdown recovery |
+| 5 | Connect approved frontend | Live uses backend only, Preview independent, errors and mode switching tested |
+| 6 | Avatar retargeting | One licensed rig, calibration, arms/squats/kicks replay, no obvious inversion |
+| 7 | Hand and face tracking | Finger and supported blendshape mapping; independent toggles and confidence |
+| 8 | Recording/library/editor | Save/reopen, timestamp playback, trim/loop, restart persistence |
+| 9 | Export | JSON schema validation, BVH Blender round-trip; GLB/FBX optional until verified |
+| 10 | Analytics and optional MotionBERT | Correct synthetic joint angles, measured performance; compare advanced model before adoption |
+| 11 | Release | Regression suite, install scripts, README, licenses, demo, measured benchmarks |
+
+## Test strategy
+Unit: coordinate transforms, filter reset, quaternion normalization, joint angles, file path validation. Integration: camera mock, real sample video, API lifecycle, WebSocket stale handling, recording recovery, export validation. Frontend: mode switching, timeline controls, error states, keyboard navigation, responsive layout. Manual hardware: stationary pose, arm raises, squat, walking in place, controlled kicks, occlusion, camera unplug, repeated start/stop. Report median and p95 inference and latency, FPS and memory; distinguish measured from target.
+
+## Phase 0 deliverables
+Six docs, AI Studio prompt, approved UI prototype, lockfiles, environment notes. No fake backend. Phase 1 begins only after approval. Use Node 22 and Python 3.12 subject to compatibility; no Docker/cloud/auth initially. Keep optional model downloads out of Git and document provenance. Mobile and multi-camera are separate future milestones.

@@ -1,0 +1,43 @@
+import type { AvatarPreset } from '@/src/types/avatar';
+
+export const AVATAR_PRESETS: AvatarPreset[] = [
+  {
+    id: 'vanguard-mk4',
+    name: 'Vanguard MK-IV',
+    rig_type: 'humanoid_21',
+    license: 'MotionForge Procedural CC0-1.0',
+    description: 'Studio motion capture mannequin with articulated shoulders, fingers, and calibrated pivot joints.',
+    primaryColor: '#3A3A3D',
+    secondaryColor: '#1E1E20',
+    accentColor: '#FF642E',
+    jointColor: '#B9F568',
+    metalness: 0.35,
+    roughness: 0.42,
+  },
+  {
+    id: 'kinetic-exo',
+    name: 'Kinetic Exo-Rig',
+    rig_type: 'humanoid_21',
+    license: 'MotionForge Procedural CC0-1.0',
+    description: 'Brushed titanium humanoid armature engineered for clear limb twist and biomechanical inspection.',
+    primaryColor: '#8B8D91',
+    secondaryColor: '#252629',
+    accentColor: '#FF642E',
+    jointColor: '#D6D4CE',
+    metalness: 0.85,
+    roughness: 0.22,
+  },
+  {
+    id: 'anatomical-clay',
+    name: 'Atelier Clay Rig',
+    rig_type: 'humanoid_21',
+    license: 'MotionForge Procedural CC0-1.0',
+    description: 'Matte sculptural reference rig optimized for silhouette clarity, balance, and lighting studies.',
+    primaryColor: '#CFCBC2',
+    secondaryColor: '#6F6C65',
+    accentColor: '#FF642E',
+    jointColor: '#3B3A37',
+    metalness: 0.08,
+    roughness: 0.78,
+  },
+];

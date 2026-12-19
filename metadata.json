@@ -1,0 +1,6 @@
+{
+  "name": "MotionForge AI",
+  "description": "Markerless AI motion capture and 3D character animation studio. Your Movement. Digital Reality.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}
