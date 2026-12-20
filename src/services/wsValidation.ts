@@ -1,4 +1,4 @@
-import { MEDIAPIPE_LANDMARKS } from '@/src/data/skeletonTopology';
+import { MEDIAPIPE_LANDMARKS } from '../data/skeletonTopology.ts';
 import type { WsErrorMessage, WsPoseMessage, WsServerMessage, WsStatusMessage } from '@/src/types/api';
 import type { BoneName, PoseLandmark, QuaternionTuple } from '@/src/types/motion';
 
@@ -141,6 +141,7 @@ export function validateWsServerMessage(raw: unknown): ValidationResult {
   }
 
   const landmarks: PoseLandmark[] = [];
+  const seenIds = new Set<number>();
   for (let i = 0; i < obj.landmarks.length; i++) {
     const item = obj.landmarks[i];
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -150,6 +151,10 @@ export function validateWsServerMessage(raw: unknown): ValidationResult {
     if (typeof lm.id !== 'number' || !Number.isInteger(lm.id) || lm.id < 0 || lm.id > 32) {
       return { ok: false, code: 'WS_INVALID_LANDMARK_ID', reason: `Landmark ${i} has invalid id.` };
     }
+    if (seenIds.has(lm.id)) {
+      return { ok: false, code: 'WS_INVALID_LANDMARK_ID', reason: `Landmark ${lm.id} is duplicated.` };
+    }
+    seenIds.add(lm.id);
     if (lm.image !== null && !isFiniteTuple3(lm.image)) {
       return { ok: false, code: 'WS_INVALID_LANDMARK_IMAGE', reason: `Landmark ${lm.id} image coords invalid.` };
     }

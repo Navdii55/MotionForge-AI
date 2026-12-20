@@ -1,5 +1,6 @@
 import type { ExportHistoryItem, MotionFrame, RecordingSession } from '@/src/types/motion';
 import { interpolateMotionFrames } from '@/src/utils/kinematics';
+import { indexLandmarks, validWorld } from '@/src/utils/landmarks';
 
 export interface ExportOptionsConfig {
   fileName: string;
@@ -146,19 +147,20 @@ export function buildCsvExportContent(recording: RecordingSession, options: Expo
       frame.root_position[0].toFixed(5),
       frame.root_position[1].toFixed(5),
       frame.root_position[2].toFixed(5),
-      frame.joint_angles_deg.left_elbow,
-      frame.joint_angles_deg.right_elbow,
-      frame.joint_angles_deg.left_knee,
-      frame.joint_angles_deg.right_knee,
-      frame.joint_angles_deg.left_shoulder,
-      frame.joint_angles_deg.right_shoulder,
-      frame.joint_angles_deg.spine_flex,
+      frame.joint_angles_deg.left_elbow ?? '',
+      frame.joint_angles_deg.right_elbow ?? '',
+      frame.joint_angles_deg.left_knee ?? '',
+      frame.joint_angles_deg.right_knee ?? '',
+      frame.joint_angles_deg.left_shoulder ?? '',
+      frame.joint_angles_deg.right_shoulder ?? '',
+      frame.joint_angles_deg.spine_flex ?? '',
     ];
     if (options.includeConfidence) {
       row.push(frame.metrics.confidence_avg);
     }
+    const byId = indexLandmarks(frame.landmarks);
     for (let id = 0; id < 33; id++) {
-      const w = frame.landmarks[id]?.world;
+      const w = validWorld(byId.get(id));
       if (w) {
         row.push(w[0].toFixed(5), w[1].toFixed(5), w[2].toFixed(5));
       } else {

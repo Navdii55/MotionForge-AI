@@ -104,11 +104,11 @@ def _read_frames(camera: cv2.VideoCapture, live: bool) -> Iterator[CaptureFrame]
 
 
 @contextmanager
-def open_capture(source: int | Path, width: int, height: int) -> Iterator[Iterator[CaptureFrame]]:
+def open_capture(source: int | Path, width: int, height: int, *, backend: int = cv2.CAP_ANY) -> Iterator[Iterator[CaptureFrame]]:
     live = isinstance(source, int)
     if not live and not source.is_file():
         raise FileNotFoundError(f"Video file not found: {source}")
-    camera = cv2.VideoCapture(source if live else str(source))
+    camera = cv2.VideoCapture(source, backend) if live and backend != cv2.CAP_ANY else cv2.VideoCapture(source if live else str(source))
     try:
         if not camera.isOpened():
             if live:
@@ -123,12 +123,12 @@ def open_capture(source: int | Path, width: int, height: int) -> Iterator[Iterat
 
 
 @contextmanager
-def open_latest_camera(index: int, width: int, height: int) -> Iterator[LatestFrames]:
+def open_latest_camera(index: int, width: int, height: int, *, backend: int = cv2.CAP_ANY) -> Iterator[LatestFrames]:
     latest = LatestFrames()
 
     def read_camera() -> None:
         try:
-            with open_capture(index, width, height) as frames:
+            with open_capture(index, width, height, backend=backend) as frames:
                 for frame in frames:
                     if not latest.offer(frame):
                         break

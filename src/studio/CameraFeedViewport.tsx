@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { MotionFrame } from '@/src/types/motion';
 import { SKELETON_CONNECTIONS } from '@/src/data/skeletonTopology';
+import { indexLandmarks } from '@/src/utils/landmarks';
 import { PREVIEW_SEQUENCES } from '@/src/data/previewMotions';
 import { apiClient } from '@/src/services/apiClient';
 import { useSettingsStore } from '@/src/stores/useSettingsStore';
@@ -171,10 +172,11 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
     };
 
     if (showSkeleton) {
+      const byId = indexLandmarks(frame.landmarks);
       ctx.lineWidth = 2.5;
       for (const [aId, bId] of SKELETON_CONNECTIONS) {
-        const a = frame.landmarks[aId];
-        const b = frame.landmarks[bId];
+        const a = byId.get(aId);
+        const b = byId.get(bId);
         if (!a?.valid || !b?.valid || !a.image || !b.image) continue;
         const pa = toPx(a.image);
         const pb = toPx(b.image);

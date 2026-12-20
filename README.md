@@ -2,7 +2,7 @@
 
 **Your Movement. Digital Reality.**
 
-MotionForge AI is a markerless motion capture and 3D character animation studio. The React, TypeScript, and Three.js frontend includes deterministic Preview sequences, an articulated 21-bone humanoid rig, a 33-landmark skeleton inspector, a timeline editor, analytics, and local library persistence. The Python backend provides the health endpoint and a standalone CPU diagnostic for body and finger tracking.
+MotionForge AI is a markerless motion capture and 3D character animation studio. The React, TypeScript, and Three.js frontend includes deterministic Preview sequences, an articulated 21-bone humanoid rig, a 33-landmark skeleton inspector, a timeline editor, analytics, and local library persistence. The Python backend provides the health endpoint and a standalone CPU diagnostic for body and finger tracking with unified 3D reconstruction.
 
 ## Tech Stack
 
@@ -150,6 +150,61 @@ Measured on Windows 11 with camera 0 and CPU inference. Each row used 15 warm-up
 Performance met the 20–30 processed FPS target in this pass. At 720p, Full took longer per body inference, and the combined Full run dropped more captures. These short trials measure throughput and latency. Fast-motion accuracy requires separate manual testing. In a separate native-process memory check, Performance peaked at 245.8 MiB body-only and 299.7 MiB with hands enabled. Camera delivery and inference were markedly slower on that repeat, so its timing is outside the comparison table.
 
 For an interactive check, run the Performance `--hands` command above. In a clear area, stand and walk, raise both palms, move individual fingers, open and close each hand, cross your arms, and turn sideways. Try controlled arm gestures and kicks at a comfortable speed. Step out of frame and re-enter, then verify that missing overlays clear and both anatomical colors stay the same after pressing M. Resize the window, try F, L, B, I, C, H, 1/2/3 and R, then use Q or Esc and reopen the camera to confirm release. If the camera fails to open, check Windows desktop camera access and close other camera apps before trying again.
+
+## Phase 2 unified 3D diagnostic
+
+Install the Python requirements and download the Lite and hand tasks using the commands above. The OpenCV window shows the 2D source beside the 3D skeleton for the exact same frame. OpenCV handles the window, and existing OpenCV and NumPy dependencies draw the perspective view without a second graphics toolkit.
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.engine.cli --camera 0 --preset performance --hands --view-3d
+.\.venv\Scripts\python.exe -m backend.engine.cli --camera 0 --camera-backend dshow --preset balanced --hands --view-3d --calibrate
+.\.venv\Scripts\python.exe -m backend.engine.cli --video 'C:\path\to\clip.mp4' --preset quality --hands --hand-every 1 --view-3d
+```
+
+In the 3D panel, drag with the left button to orbit, drag with the right button to pan, and scroll or press **+/-** to zoom. Click a visible joint to inspect its canonical position, available confidence, and geometric angles. **4/5/6/7** select front, side, rear, or perspective. **0** resets the camera. Use **B** for body visibility, **V** for 3D hand visibility, **I** for joint IDs, **C** for confidence, and **F** for fullscreen. **M** mirrors the 2D preview. The existing **1/2/3** presets, **H** hand inference, **R** tracking reset, and **Q/Esc** exit controls still apply. The diagnostic retains its latest-frame acquisition and adaptive scheduling.
+
+### Coordinates, measurements, and calibration
+
+- `RH_Y_UP_HIP_RELATIVE` uses +X toward image right, +Y up, and +Z toward the camera. The axes obey X × Y = Z. For a raw body point `p` and `h = (hip23 + hip24) / 2`, the canonical point is `(p.x-h.x, h.y-p.y, h.z-p.z)`. The axis conversion has determinant +1 and preserves estimated metric distances. Both confident hips are required. Raw image and world samples stay available, and unreliable joints have null canonical positions. Anatomical sides come from IDs, independently of the preview mirror.
+- A raw hand point `q` gets an unscaled wrist-relative vector `r = (q.x-q0.x, q0.y-q.y, q0.z-q.z)` around that hand's raw wrist `q0`. Its canonical position is `body_wrist + s·r`, using body ID 15 or 16. Anchoring requires matching frame ID and timestamp, a valid hand wrist, and a confident canonical body wrist. The native hand scale `s=1` is preferred. An estimate replaces it only when the wrist-to-thumb, index, and little-finger spans agree within 15% and each ratio is between 0.7 and 1.4. Hand palm orientation and scale are model-derived estimates. Hands can retain local data when a body wrist cannot anchor them.
+- `SkeletonFrame` stores body IDs 0–32 and separate left/right hand IDs 0–20, plus virtual hip and shoulder centers, bone directions and lengths, and estimated orientation bases. Torso and head axes use anatomical right, up, and posterior. The foot frame follows heel-to-toe and heel-to-ankle, and the ankle frame uses the lower-leg axis when the knee is reliable. Palm axes follow pinky-base to index-base, wrist to middle-finger base, and their normal. These bases are conditional on nondegenerate observations. The grid is a reference at Y = −0.9 m below the hip origin.
+- Angles are unsigned interior angles in degrees between the two observed segments meeting at the joint. A straight limb is 180°. Shoulder and hip use the adjacent torso side as reference. Wrist uses the Pose Landmarker index point and ankle uses the estimated forefoot. Fingers use adjacent links in each finger chain. Missing or degenerate triplets have no estimate. These angles differ from anatomical signed rotations.
+- To calibrate, face an upright camera with both shoulders, hips, wrists, knees, and ankles in view. Stand tall with feet level and arms straight at your sides, then press **N**. `--calibrate` waits for a reliable neutral frame. The console prints estimated shoulder and hip widths, torso length, arm and leg lengths, available hand proportions, and reference torso axes. Calibration records a reference at the estimated model scale. It applies no correction to later frames.
+
+Occlusion, motion blur, monocular depth, and separate hand/body models limit the estimate. The wrist can align while the two model surfaces still disagree nearby. The skeleton clears on body loss, and hands appear only on frames with current inference and a valid anchor. The body-only browser contract still uses version 1. The proposed hand extension is documented in [the backend schema](docs/BACKEND_SCHEMA.md).
+
+### Phase 2 benchmark commands
+
+These commands measure 2D overlay and 3D rasterization in memory without displaying a window. Omit `--view-3d` and use `--reconstruct --headless` to isolate reconstruction. Run with `performance`, `balanced`, and `quality`, both with and without hands.
+
+```powershell
+foreach ($preset in @('performance','balanced','quality')) {
+    .\.venv\Scripts\python.exe -m backend.engine.cli --camera 0 --camera-backend dshow --preset $preset --no-hands --view-3d --headless --warmup-frames 15 --frames 90
+    .\.venv\Scripts\python.exe -m backend.engine.cli --camera 0 --camera-backend dshow --preset $preset --hands --view-3d --headless --warmup-frames 15 --frames 90
+}
+node --test tests/landmarks.test.mjs
+.\.venv\Scripts\python.exe -m pytest .\backend\tests
+.\.venv\Scripts\python.exe -m pip check
+```
+
+Camera delivery and processing FPS use the existing capture/result clocks. `reconstruction_ms` times the geometry stage. `render_ms` measures both panels through CPU raster completion, before window presentation. `both_hands_aligned` counts results with both hand wrists anchored to the body.
+
+### Measured Phase 2 results
+
+Windows 11, CPU inference on camera 0 via DirectShow. Each row has 90 measured results after 15 warm-up results and includes offscreen rendering of both panels. Memory is the native Python process's peak working set.
+
+| Actual resolution | Pose / hands | Capture FPS | Processed FPS | Body ms p50/p95 | Hands ms p50/p95 | 3D ms p50/p95 | Render ms p50/p95 | Dropped | Peak MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 640×480 | Lite / off | 24.8 | 22.4 | 32.8 / 38.3 | — | 0.3 / 0.4 | 4.9 / 6.0 | 10 | 181.4 |
+| 640×480 | Lite / every 3 | 28.2 | 15.9 | 42.5 / 45.3 | 39.2 / 70.8 | 0.0 / 0.5 | 5.2 / 6.3 | 69 | 244.4 |
+| 960×540 | Lite / off | 24.3 | 18.6 | 34.3 / 43.9 | — | 0.3 / 0.3 | 11.8 / 14.4 | 28 | 190.9 |
+| 960×540 | Lite / every 2 | 28.5 | 13.6 | 34.0 / 44.8 | 38.1 / 47.2 | 0.3 / 0.3 | 11.5 / 15.9 | 97 | 253.5 |
+| 1280×720 | Full / off | 20.2 | 13.8 | 51.0 / 59.1 | — | 0.4 / 0.5 | 15.3 / 19.2 | 41 | 211.5 |
+| 1280×720 | Full / every 1 | 17.0 | 5.7 | 55.0 / 69.4 | 94.6 / 123.9 | 0.7 / 0.9 | 17.5 / 22.7 | 176 | 273.9 |
+
+Phase 1.1 measured **26.3 / 23.7**, **25.9 / 29.4**, and **29.3 / 19.7** processed FPS for body-only / combined Performance, Balanced, and Quality Full, respectively. Phase 2's measured throughput was lower. The runs shared preset models, hand intervals, and sample length. Phase 2 used a different camera backend after automatic-mode timeouts, included rasterization, and had different camera delivery rates and subject visibility. For example, the 640×480 combined trial contained just 29 body detections in 90 results. The 3D column measures geometry on the detected poses and frame bookkeeping on empty results.
+
+A separate prerecorded test held a [public full-body photo with both hands visible](https://dobayouyoga.com/goddess/) for every frame at 1024×956. Genuine Full pose and hand inference aligned both hands to their matching body wrists on **60/60** measured frames. It processed **6.1 FPS**, dropped **0** frames, and used **256.2 MiB** peak working set. Body inference was **51.2 / 75.1 ms**, hand inference **68.3 / 108.0 ms**, 3D reconstruction **1.2 / 1.8 ms**, and rasterization **21.8 / 30.2 ms** (median / p95). This fixture measures sustained visibility on a still subject.
 
 ## Operating Modes
 

@@ -35,6 +35,8 @@ class HandPose:
     landmarks: tuple[HandLandmark, ...]
     handedness: Side | None
     handedness_score: float | None
+    seq: int | None = None
+    t_ms: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

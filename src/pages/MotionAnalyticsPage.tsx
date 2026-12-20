@@ -17,6 +17,7 @@ import { Activity } from 'lucide-react';
 import { MEDIAPIPE_LANDMARKS } from '@/src/data/skeletonTopology';
 import { useLibraryStore } from '@/src/stores/useLibraryStore';
 import { useStudioStore } from '@/src/stores/useStudioStore';
+import { validWorld } from '@/src/utils/landmarks';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/src/components/ui/select';
 
 export const MotionAnalyticsPage: React.FC = () => {
@@ -75,16 +76,16 @@ export const MotionAnalyticsPage: React.FC = () => {
     return frames.map((f, idx) => {
       const prev = idx > 0 ? frames[idx - 1] : f;
       const dtSec = Math.max(0.001, (f.t_ms - prev.t_ms) / 1000);
-      const currW = f.landmarks[inspectedJointId]?.world ?? [0, 0, 0];
-      const prevW = prev.landmarks[inspectedJointId]?.world ?? currW;
-      const dx = currW[0] - prevW[0];
-      const dy = currW[1] - prevW[1];
-      const dz = currW[2] - prevW[2];
-      const vel = idx === 0 ? 0 : Math.sqrt(dx * dx + dy * dy + dz * dz) / dtSec;
+      const currW = validWorld(f.landmarks.find((joint) => joint.id === inspectedJointId));
+      const prevW = validWorld(prev.landmarks.find((joint) => joint.id === inspectedJointId));
+      const velocity = currW && prevW
+        ? Number((Math.hypot(currW[0] - prevW[0], currW[1] - prevW[1], currW[2] - prevW[2]) / dtSec).toFixed(3))
+        : null;
 
-      const kneeDiff = Math.abs(f.joint_angles_deg.left_knee - f.joint_angles_deg.right_knee);
-      const elbowDiff = Math.abs(f.joint_angles_deg.left_elbow - f.joint_angles_deg.right_elbow);
-      const symmetry = Math.max(0, Math.round(100 - (kneeDiff + elbowDiff) * 0.28));
+      const { left_knee, right_knee, left_elbow, right_elbow } = f.joint_angles_deg;
+      const symmetry = left_knee != null && right_knee != null && left_elbow != null && right_elbow != null
+        ? Math.max(0, Math.round(100 - (Math.abs(left_knee - right_knee) + Math.abs(left_elbow - right_elbow)) * 0.28))
+        : null;
 
       return {
         t: Number((f.t_ms / 1000).toFixed(2)),
@@ -92,7 +93,7 @@ export const MotionAnalyticsPage: React.FC = () => {
         rightElbow: f.joint_angles_deg.right_elbow,
         leftKnee: f.joint_angles_deg.left_knee,
         rightKnee: f.joint_angles_deg.right_knee,
-        velocity: Number(vel.toFixed(3)),
+        velocity,
         confidence: Number((f.metrics.confidence_avg * 100).toFixed(1)),
         symmetry,
         hipX: Number(f.root_position[0].toFixed(3)),
@@ -105,16 +106,16 @@ export const MotionAnalyticsPage: React.FC = () => {
     if (chartSeries.length === 0 || !activeSession) return null;
     const avgConf =
       chartSeries.reduce((a, b) => a + b.confidence, 0) / chartSeries.length;
-    const peakVel = Math.max(...chartSeries.map((c) => c.velocity));
-    const avgSym = chartSeries.reduce((a, b) => a + b.symmetry, 0) / chartSeries.length;
+    const velocities = chartSeries.flatMap(({ velocity }) => velocity === null ? [] : [velocity]);
+    const symmetries = chartSeries.flatMap(({ symmetry }) => symmetry === null ? [] : [symmetry]);
     const avgInf =
       activeSession.frames.reduce((a, b) => a + b.metrics.inference_ms, 0) /
       activeSession.frames.length;
 
     return {
       avgConf: avgConf.toFixed(1),
-      peakVel: peakVel.toFixed(2),
-      avgSym: avgSym.toFixed(0),
+      peakVel: velocities.length ? `${Math.max(...velocities).toFixed(2)} m/s` : '—',
+      avgSym: symmetries.length ? `${(symmetries.reduce((a, b) => a + b, 0) / symmetries.length).toFixed(0)}%` : '—',
       avgInf: avgInf.toFixed(1),
     };
   }, [chartSeries, activeSession]);
@@ -201,13 +202,13 @@ export const MotionAnalyticsPage: React.FC = () => {
             <div className="rounded-lg border border-[var(--mf-border)] bg-[var(--mf-surface-elevated)] p-3">
               <div className="text-[11px] text-[var(--mf-text-muted)]">Peak Joint Velocity</div>
               <div className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--mf-text)]">
-                {summary.peakVel} m/s
+                {summary.peakVel}
               </div>
             </div>
             <div className="rounded-lg border border-[var(--mf-border)] bg-[var(--mf-surface-elevated)] p-3">
               <div className="text-[11px] text-[var(--mf-text-muted)]">Motion Symmetry</div>
               <div className="mt-1 font-mono-tabular text-lg font-semibold text-[var(--mf-text)]">
-                {summary.avgSym}%
+                {summary.avgSym}
               </div>
             </div>
             <div className="rounded-lg border border-[var(--mf-border)] bg-[var(--mf-surface-elevated)] p-3">

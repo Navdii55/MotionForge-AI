@@ -3,18 +3,25 @@ import json
 import math
 import sys
 from contextlib import ExitStack, closing
+from dataclasses import asdict
 from pathlib import Path
+from time import perf_counter
 
 import cv2
 
+from .calibration import calibrate
 from .capture import open_capture, open_latest_camera
 from .metrics import RunMetrics
 from .overlay import Overlay, draw_overlay, fit_viewport
 from .presets import DEFAULT_HAND_MODEL, PRESETS, pose_model_path
+from .skeleton import reconstruct
 from .tracking import require_model, track_frames
+from .viewer import SkeletonViewer
 
 WINDOW = "MotionForge AI | Tracking"
 KEY_HINT = "L dots  H hands  B body  I IDs  C confidence  M mirror  F fullscreen  1/2/3 preset  R reset  Q/Esc quit"
+VIEW_HINT = "3D: drag orbit, right drag pan, scroll or +/- zoom, click inspect, 4/5/6/7 view, 0 reset camera, V hands, N calibrate"
+CAMERA_BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
 
 
 def _unit_interval(value: str) -> float:
@@ -29,6 +36,7 @@ def _parse_args():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--camera", type=int, default=0, help="OpenCV camera index (default: 0)")
     source.add_argument("--video", type=Path, help="Local video file")
+    parser.add_argument("--camera-backend", choices=CAMERA_BACKENDS, help="Override the OpenCV webcam driver backend")
     parser.add_argument("--preset", choices=PRESETS, default="performance", help="Initial capture and inference settings")
     parser.add_argument("--width", type=int, help="Override the initial webcam width")
     parser.add_argument("--height", type=int, help="Override the initial webcam height")
@@ -51,6 +59,9 @@ def _parse_args():
     parser.add_argument("--mirror", action="store_true", help="Mirror the preview while preserving anatomical labels")
     parser.add_argument("--fullscreen", action="store_true")
     parser.add_argument("--headless", action="store_true", help="Run without an OpenCV window")
+    parser.add_argument("--reconstruct", action="store_true", help="Build canonical skeletons and report their latency")
+    parser.add_argument("--view-3d", action="store_true", help="Render synchronized 3D and camera panels, offscreen with --headless")
+    parser.add_argument("--calibrate", action="store_true", help="Measure the first reliable neutral standing pose")
     parser.add_argument("--frames", type=int, help="Stop after this many measured results")
     parser.add_argument("--warmup-frames", type=int, default=0, help="Exclude these initial results from benchmark metrics")
     args = parser.parse_args()
@@ -62,6 +73,8 @@ def _parse_args():
         parser.error("camera index and warm-up frame count must be nonnegative")
     if args.headless and (args.fullscreen or args.mirror):
         parser.error("--fullscreen and --mirror apply to the diagnostic window")
+    if args.video is not None and args.camera_backend is not None:
+        parser.error("--camera-backend requires a webcam source")
     return args
 
 
@@ -86,12 +99,26 @@ def _fullscreen(style: Overlay, enabled: bool) -> None:
         style.fullscreen = enabled
 
 
+def _calibration_result(skeleton):
+    try:
+        result = calibrate(skeleton)
+    except ValueError as exc:
+        return False, str(exc)
+    print("Estimated neutral calibration " + json.dumps(asdict(result)), flush=True)
+    return True, "Neutral calibration captured"
+
+
 def _run_session(args, frames, model, name, style, hands, budget):
     preset = PRESETS[name]
     stats = RunMetrics()
     resolution = None
     warmup = args.warmup_frames
     hand_every = args.hand_every or preset.hand_every
+    viewer = args.viewer
+    reconstruct_enabled = bool(viewer or args.reconstruct or args.calibrate)
+    calibration_pending = args.calibrate
+    calibration_notice = ""
+    last_seq = last_ms = -1
     try:
         with closing(track_frames(
             frames, live=args.video is None, model=model, hand_model=args.hand_model if hands else None,
@@ -101,34 +128,56 @@ def _run_session(args, frames, model, name, style, hands, budget):
             tracking_confidence=args.tracking_confidence, landmark_confidence=args.landmark_confidence,
         )) as poses:
             for index, (frame, pose) in enumerate(poses):
+                if (pose.seq, pose.t_ms) != (frame.seq, frame.t_ms) or pose.seq <= last_seq or pose.t_ms <= last_ms:
+                    raise RuntimeError("Rejected an out-of-order or mismatched camera and pose frame.")
+                last_seq, last_ms = pose.seq, pose.t_ms
                 height, width = frame.bgr.shape[:2]
+                window_width, window_height = (min(2 * width, 1440), min(height, 900)) if viewer else (width, height)
                 if resolution != (width, height):
                     resolution = width, height
                     print(f"{pose.source}: {width}x{height} | {name} | {model.stem} | hands {'on' if hands else 'off'}", flush=True)
                     if not args.headless and style.frame_size != resolution:
                         if not style.fullscreen:
-                            cv2.resizeWindow(WINDOW, width, height)
+                            cv2.resizeWindow(WINDOW, window_width, window_height)
                         style.frame_size = resolution
+                skeleton = reconstruct(pose, args.landmark_confidence) if reconstruct_enabled else None
+                if calibration_pending and skeleton is not None:
+                    accepted, calibration_notice = _calibration_result(skeleton)
+                    calibration_pending = not accepted
+
+                render_ms = None
+                if not args.headless or viewer is not None:
+                    render_started = perf_counter()
+                    hand_count = int(pose.left_hand is not None) + int(pose.right_hand is not None)
+                    hand_ms = f"{pose.metrics.hand_ms:.1f} ms" if pose.metrics.hand_ms is not None else "skipped" if hands else "off"
+                    if args.adaptive and pose.metrics.hand_every is not None:
+                        hand_ms += f" [1/{pose.metrics.hand_every}]"
+                    capture_fps = f"{stats.capture_fps:.1f}" if args.video is None else "file"
+                    rows = [
+                        f"{width}x{height}  {name}  {model.stem.replace('pose_landmarker_', '')}",
+                        f"Capture {capture_fps}  Processed {stats.processed_fps:.1f} FPS  Dropped {stats.dropped}",
+                        f"Body {pose.metrics.inference_ms:.1f} ms  Hands {hand_count}/2  {hand_ms}  {pose.tracking.replace('_', ' ')}",
+                    ]
+                    if viewer is None and calibration_notice:
+                        rows.append(calibration_notice)
+                    image = draw_overlay(frame.bgr, pose, style, args.landmark_confidence, rows)
+                    if not args.headless:
+                        _, _, reported_w, reported_h = cv2.getWindowImageRect(WINDOW)
+                        if min(reported_w, reported_h) > 0:
+                            window_width, window_height = reported_w, reported_h
+                    if viewer is not None and skeleton is not None:
+                        image = viewer.render(image, skeleton, style, window_width, window_height, calibration_notice)
+                    else:
+                        image = fit_viewport(image, window_width, window_height)
+                    render_ms = (perf_counter() - render_started) * 1000
                 if index >= warmup:
-                    stats.add(frame, pose)
+                    stats.add(frame, pose, skeleton, render_ms)
                     if budget is not None and stats.count >= budget:
                         return "q", stats.count
 
                 if args.headless:
                     continue
-                hand_count = int(pose.left_hand is not None) + int(pose.right_hand is not None)
-                hand_ms = f"{pose.metrics.hand_ms:.1f} ms" if pose.metrics.hand_ms is not None else "skipped" if hands else "off"
-                if args.adaptive and pose.metrics.hand_every is not None:
-                    hand_ms += f" [1/{pose.metrics.hand_every}]"
-                capture_fps = f"{stats.capture_fps:.1f}" if args.video is None else "file"
-                rows = [
-                    f"{width}x{height}  {name}  {model.stem.replace('pose_landmarker_', '')}",
-                    f"Capture {capture_fps}  Processed {stats.processed_fps:.1f} FPS  Dropped {stats.dropped}",
-                    f"Body {pose.metrics.inference_ms:.1f} ms  Hands {hand_count}/2  {hand_ms}  {pose.tracking.replace('_', ' ')}",
-                ]
-                image = draw_overlay(frame.bgr, pose, style, args.landmark_confidence, rows)
-                _, _, viewport_w, viewport_h = cv2.getWindowImageRect(WINDOW)
-                cv2.imshow(WINDOW, fit_viewport(image, viewport_w, viewport_h))
+                cv2.imshow(WINDOW, image)
                 key = cv2.waitKey(1) & 0xFF
                 if key == 27 or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                     return "q", stats.count
@@ -139,12 +188,25 @@ def _run_session(args, frames, model, name, style, hands, budget):
                     setattr(style, attr, not getattr(style, attr))
                 elif char == "f":
                     _fullscreen(style, not style.fullscreen)
+                elif char == "n" and skeleton is not None:
+                    _, calibration_notice = _calibration_result(skeleton)
+                elif viewer is not None and char in "04567v+-=":
+                    if char == "0":
+                        viewer.reset()
+                    elif char == "v":
+                        viewer.hands = not viewer.hands
+                    elif char in "+-=":
+                        viewer.zoom(1.15 if char == "-" else 1 / 1.15)
+                    else:
+                        viewer.view(char)
                 elif char == "h" and not hands and not args.hand_model.is_file():
                     print(f"Hand tracking unavailable. Download {args.hand_model.name} as described in the README.",
                           file=sys.stderr, flush=True)
                 elif char in "qhr123":
                     return char, stats.count
     finally:
+        if calibration_pending and calibration_notice:
+            print(f"Neutral calibration unavailable: {calibration_notice}", file=sys.stderr, flush=True)
         if stats.count:
             width, height = resolution
             report = {"resolution": f"{width}x{height}", "preset": name, "model": model.stem,
@@ -155,6 +217,7 @@ def _run_session(args, frames, model, name, style, hands, budget):
 
 def main() -> int:
     args = _parse_args()
+    args.viewer = SkeletonViewer() if args.view_3d else None
     name, hands = args.preset, args.hands
     style = Overlay(dots=not args.hide_landmarks, mirrored=args.mirror, dot_size=args.landmark_size)
     use_requested_size = True
@@ -173,6 +236,9 @@ def main() -> int:
                 cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_FREERATIO)
                 window_ready = True
                 print(KEY_HINT, flush=True)
+                if args.viewer is not None:
+                    cv2.setMouseCallback(WINDOW, args.viewer.mouse)
+                    print(VIEW_HINT, flush=True)
                 if args.fullscreen:
                     _fullscreen(style, True)
             while True:
@@ -182,7 +248,8 @@ def main() -> int:
                 height = (args.height if use_requested_size else None) or preset.height
                 if video_frames is None and camera_size != (width, height):
                     camera.close()
-                    frames = camera.enter_context(open_latest_camera(args.camera, width, height))
+                    camera_options = {"backend": CAMERA_BACKENDS[args.camera_backend]} if args.camera_backend else {}
+                    frames = camera.enter_context(open_latest_camera(args.camera, width, height, **camera_options))
                     camera_size = width, height
                 action, count = _run_session(args, frames, model, name, style, hands, budget)
                 if budget is not None:

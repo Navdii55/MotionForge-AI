@@ -44,13 +44,13 @@ export interface MotionFrame {
   raw_landmarks?: PoseLandmark[];
   rotations: Record<BoneName, QuaternionTuple>;
   joint_angles_deg: {
-    left_elbow: number;
-    right_elbow: number;
-    left_knee: number;
-    right_knee: number;
-    left_shoulder: number;
-    right_shoulder: number;
-    spine_flex: number;
+    left_elbow: number | null;
+    right_elbow: number | null;
+    left_knee: number | null;
+    right_knee: number | null;
+    left_shoulder: number | null;
+    right_shoulder: number | null;
+    spine_flex: number | null;
   };
   face_blendshapes?: {
     jaw_open: number;

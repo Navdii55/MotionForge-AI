@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BoneName, MotionFrame, PoseLandmark, QuaternionTuple, Vec3Tuple } from '@/src/types/motion';
-import { MEDIAPIPE_LANDMARKS } from '@/src/data/skeletonTopology';
+import { MEDIAPIPE_LANDMARKS } from '../data/skeletonTopology.ts';
+import { indexLandmarks, validWorld } from './landmarks.ts';
 
 const _euler = new THREE.Euler();
 const _quat = new THREE.Quaternion();
@@ -32,12 +33,12 @@ export function lerpVec3(a: Vec3Tuple, b: Vec3Tuple, t: number): Vec3Tuple {
   ];
 }
 
-export function angleBetweenPointsDeg(a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple): number {
+export function angleBetweenPointsDeg(a: Vec3Tuple, b: Vec3Tuple, c: Vec3Tuple): number | null {
   _vA.set(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   _vC.set(c[0] - b[0], c[1] - b[1], c[2] - b[2]);
   const lenA = _vA.length();
   const lenC = _vC.length();
-  if (lenA < 1e-5 || lenC < 1e-5) return 0;
+  if (!Number.isFinite(lenA) || !Number.isFinite(lenC) || lenA < 1e-5 || lenC < 1e-5) return null;
   _vA.divideScalar(lenA);
   _vC.divideScalar(lenC);
   const dot = THREE.MathUtils.clamp(_vA.dot(_vC), -1, 1);
@@ -178,15 +179,21 @@ export function computeLandmarksFromRotations(
 }
 
 export function computeJointAngles(landmarks: PoseLandmark[]) {
-  const getW = (id: number): Vec3Tuple => landmarks[id]?.world ?? [0, 0, 0];
+  const byId = indexLandmarks(landmarks);
+  const angle = (a: number, b: number, c: number) => {
+    const first = validWorld(byId.get(a));
+    const center = validWorld(byId.get(b));
+    const last = validWorld(byId.get(c));
+    return first && center && last ? angleBetweenPointsDeg(first, center, last) : null;
+  };
   return {
-    left_elbow: angleBetweenPointsDeg(getW(11), getW(13), getW(15)),
-    right_elbow: angleBetweenPointsDeg(getW(12), getW(14), getW(16)),
-    left_knee: angleBetweenPointsDeg(getW(23), getW(25), getW(27)),
-    right_knee: angleBetweenPointsDeg(getW(24), getW(26), getW(28)),
-    left_shoulder: angleBetweenPointsDeg(getW(23), getW(11), getW(13)),
-    right_shoulder: angleBetweenPointsDeg(getW(24), getW(12), getW(14)),
-    spine_flex: angleBetweenPointsDeg(getW(23), getW(11), getW(0)),
+    left_elbow: angle(11, 13, 15),
+    right_elbow: angle(12, 14, 16),
+    left_knee: angle(23, 25, 27),
+    right_knee: angle(24, 26, 28),
+    left_shoulder: angle(23, 11, 13),
+    right_shoulder: angle(24, 12, 14),
+    spine_flex: angle(23, 11, 0),
   };
 }
 
@@ -222,10 +229,11 @@ function interpolateLandmarkArrays(
   lmsB: PoseLandmark[],
   t: number
 ): PoseLandmark[] {
-  return lmsA.map((a, idx) => {
-    const b = lmsB[idx];
+  const byId = indexLandmarks(lmsB);
+  return lmsA.map((a) => {
+    const b = byId.get(a.id);
     if (!b || !a.valid || !b.valid || !a.world || !b.world) {
-      return a;
+      return { ...a, valid: false, world: null, image: null };
     }
     const world = lerpVec3(a.world, b.world, t);
     const image = a.image && b.image ? lerpVec3(a.image, b.image, t) : a.image ?? b.image;
@@ -338,6 +346,7 @@ export function getTemporallySmoothedFrame(
   const accumRot: Partial<Record<BoneName, THREE.Quaternion>> = {};
   const accumWorld: Vec3Tuple[] = center.landmarks.map(() => [0, 0, 0]);
   const worldW: number[] = center.landmarks.map(() => 0);
+  const centerSlots = new Map(center.landmarks.map((lm, index) => [lm.id, index]));
 
   for (let i = start; i <= end; i++) {
     const f = frames[i];
@@ -365,8 +374,9 @@ export function getTemporallySmoothedFrame(
       }
     });
 
-    f.landmarks.forEach((lm, lmIdx) => {
-      if (lm.valid && lm.world && accumWorld[lmIdx]) {
+    f.landmarks.forEach((lm) => {
+      const lmIdx = centerSlots.get(lm.id);
+      if (lmIdx !== undefined && lm.valid && lm.world) {
         accumWorld[lmIdx][0] += lm.world[0] * w;
         accumWorld[lmIdx][1] += lm.world[1] * w;
         accumWorld[lmIdx][2] += lm.world[2] * w;

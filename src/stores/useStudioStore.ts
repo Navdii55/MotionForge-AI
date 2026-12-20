@@ -8,6 +8,7 @@ import { apiClient, BackendApiError } from '@/src/services/apiClient';
 import { poseSocket } from '@/src/services/poseSocket';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
 import { computeJointAngles } from '@/src/utils/kinematics';
+import { hipMidpoint } from '@/src/utils/landmarks';
 
 export interface CalibrationOffset {
   rootOffset: Vec3Tuple;
@@ -380,12 +381,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           const confAvg =
             confVals.length > 0 ? confVals.reduce((a, b) => a + b, 0) / confVals.length : 0;
 
-          const hipLm = pkt.landmarks[23]?.world;
-          const rHipLm = pkt.landmarks[24]?.world;
-          const rootPos: [number, number, number] =
-            hipLm && rHipLm
-              ? [(hipLm[0] + rHipLm[0]) * 0.5, (hipLm[1] + rHipLm[1]) * 0.5, (hipLm[2] + rHipLm[2]) * 0.5]
-              : [0, 0.91, 0];
+          const rootPos: Vec3Tuple = hipMidpoint(pkt.landmarks) ?? [0, 0, 0];
 
           const frame: MotionFrame = {
             seq: pkt.seq,

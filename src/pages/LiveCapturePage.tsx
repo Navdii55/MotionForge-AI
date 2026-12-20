@@ -352,7 +352,8 @@ export const LiveCapturePage: React.FC = () => {
                   {frame && (
                     <div className="pointer-events-none absolute bottom-2.5 right-3 rounded bg-[#181818]/80 px-2.5 py-1 font-mono-tabular text-[11px] text-[#F5F4F0] border border-[#383838]">
                       Conf: {(frame.metrics.confidence_avg * 100).toFixed(0)}% · L-Elbow:{' '}
-                      {frame.joint_angles_deg.left_elbow}° · R-Knee: {frame.joint_angles_deg.right_knee}°
+                      {frame.joint_angles_deg.left_elbow == null ? '—' : `${frame.joint_angles_deg.left_elbow}°`} · R-Knee:{' '}
+                      {frame.joint_angles_deg.right_knee == null ? '—' : `${frame.joint_angles_deg.right_knee}°`}
                     </div>
                   )}
                 </div>

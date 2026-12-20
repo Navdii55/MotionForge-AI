@@ -30,14 +30,16 @@ class HandAssociator:
     def assign(
         self, hands: tuple[HandPose, ...], body: tuple[Landmark, ...], t_ms: int, aspect: float, threshold: float,
     ) -> tuple[HandPose | None, HandPose | None]:
+        body_by_id = {point.id: point for point in body}
+        hand_wrists = [next((point.image for point in hand.landmarks if point.id == 0), None) for hand in hands]
         scores = []
         for side, wrist_id in (("left", 15), ("right", 16)):
-            wrist = body[wrist_id].image if body and body[wrist_id].reliable(threshold) else None
+            joint = body_by_id.get(wrist_id)
+            wrist = joint.image if joint is not None and joint.reliable(threshold) else None
             recent = self._recent.get(side)
             prior = recent[1] if recent and 0 < t_ms - recent[0] <= 180 else None
             costs = [0.26]
-            for hand in hands:
-                point = hand.landmarks[0].image
+            for hand, point in zip(hands, hand_wrists, strict=True):
                 if point is None:
                     costs.append(float("inf"))
                     continue
@@ -59,7 +61,7 @@ class HandAssociator:
             key=lambda pair: scores[0][pair[0]] + scores[1][pair[1]],
         )
         selected = [hands[i - 1] if i else None for i in (left, right)]
-        for side, hand in zip(("left", "right"), selected, strict=True):
-            if hand is not None and (wrist := hand.landmarks[0].image) is not None:
+        for side, index in (("left", left), ("right", right)):
+            if index and (wrist := hand_wrists[index - 1]) is not None:
                 self._recent[side] = (t_ms, wrist)
         return selected[0], selected[1]

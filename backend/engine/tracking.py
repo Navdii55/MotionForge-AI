@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from queue import Empty, Full, Queue
 from time import perf_counter
@@ -142,7 +143,7 @@ def track_frames(
         results = _pose_results(frames, pose_task, completed, live, body_size)
         for count, (frame, body_image, result, body_ms) in enumerate(results, 1):
             landmarks = map_landmarks(result)
-            reliable_torso = sum(landmarks[i].reliable(landmark_confidence) for i in (11, 12, 23, 24)) if landmarks else 0
+            reliable_torso = sum(point.id in (11, 12, 23, 24) and point.reliable(landmark_confidence) for point in landmarks)
             tracking = "no_person" if not landmarks else "tracked" if reliable_torso >= 2 else "low_confidence"
             if had_body and not landmarks:
                 association = HandAssociator()
@@ -159,6 +160,10 @@ def track_frames(
                 hand_result = hand_task.detect_for_video(hand_image, frame.t_ms)
                 hand_ms = (perf_counter() - hand_start) * 1000
                 left, right = association.assign(map_hands(hand_result), landmarks, frame.t_ms, height / width, landmark_confidence)
+                if left is not None:
+                    left = replace(left, seq=frame.seq, t_ms=frame.t_ms)
+                if right is not None:
+                    right = replace(right, seq=frame.seq, t_ms=frame.t_ms)
                 next_hand = count + current_interval
 
             finished = perf_counter()

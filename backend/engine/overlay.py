@@ -47,6 +47,7 @@ def fit_viewport(image, width: int, height: int):
 def _draw_landmarks(image, landmarks, connections, style, color, prefix, threshold=None):
     height, width = image.shape[:2]
     pixels = {}
+    depth = {}
     for point in landmarks:
         if point.image is None or (pixel := display_point(point.image, width, height, style.mirrored)) is None:
             continue
@@ -55,11 +56,12 @@ def _draw_landmarks(image, landmarks, connections, style, color, prefix, thresho
                 cv2.circle(image, pixel, style.dot_size + 1, (150, 150, 150), 1, cv2.LINE_AA)
             continue
         pixels[point.id] = pixel
+        depth[point.id] = point.image[2]
 
     edges = [(edge.start, edge.end) for edge in connections if edge.start in pixels and edge.end in pixels]
     if threshold is not None:
         # Farther connections are drawn first using MediaPipe's relative image depth.
-        edges.sort(key=lambda edge: landmarks[edge[0]].image[2] + landmarks[edge[1]].image[2], reverse=True)
+        edges.sort(key=lambda edge: depth[edge[0]] + depth[edge[1]], reverse=True)
     for a, b in edges:
         shade = (200, 165, 25) if threshold is not None and a in RIGHT_BODY and b in RIGHT_BODY else color
         cv2.line(image, pixels[a], pixels[b], shade, 1, cv2.LINE_AA)

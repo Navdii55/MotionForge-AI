@@ -5,6 +5,7 @@ import numpy as np
 
 from .capture import CaptureFrame
 from .pose import PoseFrame
+from .skeleton import SkeletonFrame
 
 
 class RunMetrics:
@@ -16,8 +17,11 @@ class RunMetrics:
         self.body = deque(maxlen=600)
         self.hand = deque(maxlen=600)
         self.processing = deque(maxlen=600)
+        self.reconstruction = deque(maxlen=600)
+        self.render = deque(maxlen=600)
+        self.both_aligned = 0
 
-    def add(self, frame: CaptureFrame, pose: PoseFrame) -> None:
+    def add(self, frame: CaptureFrame, pose: PoseFrame, skeleton: SkeletonFrame | None = None, render_ms: float | None = None) -> None:
         wall, cpu = perf_counter(), process_time()
         if self.count == 0:
             self.first_seq, self.first_ms, self.first_wall, self.first_cpu = frame.seq, frame.t_ms, wall, cpu
@@ -37,6 +41,12 @@ class RunMetrics:
             self.hand.append(pose.metrics.hand_ms)
         if pose.metrics.processing_ms is not None:
             self.processing.append(pose.metrics.processing_ms)
+        if skeleton is not None:
+            self.reconstruction.append(skeleton.reconstruction_ms)
+            self.both_aligned += bool(skeleton.left_hand and skeleton.left_hand.aligned
+                                      and skeleton.right_hand and skeleton.right_hand.aligned)
+        if render_ms is not None:
+            self.render.append(render_ms)
 
     def summary(self) -> dict:
         def latency(samples):
@@ -45,10 +55,14 @@ class RunMetrics:
             p50, p95 = np.percentile(samples, [50, 95])
             return {"p50": round(float(p50), 1), "p95": round(float(p95), 1), "n": len(samples)}
 
-        return {
+        result = {
             "frames": self.count, "body_detected": self.tracked, "hands_detected": self.hand_frames,
             "two_hands_detected": self.two_hands, "capture_fps": round(self.capture_fps, 1) if self.processing else None,
             "processed_fps": round(self.processed_fps, 1), "dropped": self.dropped,
             "body_ms": latency(self.body), "hand_ms": latency(self.hand), "processing_ms": latency(self.processing),
             "process_cpu_pct": round(self.cpu_percent, 1),
         }
+        if self.reconstruction:
+            result.update(reconstruction_ms=latency(self.reconstruction), render_ms=latency(self.render),
+                          both_hands_aligned=self.both_aligned)
+        return result
