@@ -10,7 +10,7 @@ from time import perf_counter
 import cv2
 
 from .calibration import calibrate
-from .capture import open_capture, open_latest_camera
+from .capture import CAMERA_BACKENDS, open_capture, open_latest_camera
 from .metrics import RunMetrics
 from .overlay import Overlay, draw_overlay, fit_viewport
 from .presets import DEFAULT_HAND_MODEL, PRESETS, pose_model_path
@@ -23,7 +23,6 @@ WINDOW = "MotionForge AI | Tracking"
 KEY_HINT = "L dots  H hands  B body  I IDs  C confidence  M mirror  F fullscreen  1/2/3 preset  R reset  Q/Esc quit"
 VIEW_HINT = "3D: drag orbit, right drag pan, scroll or +/- zoom, click inspect, 4/5/6/7 view, 0 reset camera, V hands, N calibrate"
 SMOOTHING_HINT = "S smoothing on/off  P next smoothing preset  G raw/filtered/overlay  K bone stabilization"
-CAMERA_BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
 
 
 def _unit_interval(value: str) -> float:

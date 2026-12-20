@@ -73,14 +73,14 @@ def _draw_landmarks(image, landmarks, connections, style, color, prefix, thresho
                         cv2.FONT_HERSHEY_SIMPLEX, 0.31, color, 1, cv2.LINE_AA)
 
 
-def draw_overlay(bgr, pose: PoseFrame, style: Overlay, threshold: float, rows: list[str]):
+def draw_overlay(bgr, pose: PoseFrame, style: Overlay, threshold: float, rows: list[str], *, hands: bool = True):
     image = cv2.flip(bgr, 1) if style.mirrored else bgr.copy()
     vision = mp.tasks.vision
     if style.body:
         _draw_landmarks(image, pose.landmarks, vision.PoseLandmarksConnections.POSE_LANDMARKS,
                         style, (255, 223, 50), "B", threshold)
     for side, hand, color in (("L", pose.left_hand, (90, 232, 100)), ("R", pose.right_hand, (35, 155, 255))):
-        if hand is not None:
+        if hands and hand is not None:
             _draw_landmarks(image, hand.landmarks, vision.HandLandmarksConnections.HAND_CONNECTIONS, style, color, side)
     if style.confidence:
         scores = []
@@ -89,6 +89,8 @@ def draw_overlay(bgr, pose: PoseFrame, style: Overlay, threshold: float, rows: l
                 scores.append(f"{name} model {hand.handedness or '?'} {hand.handedness_score:.0%}")
         rows = [*rows, "  ".join(scores) or "Gray rings: low body confidence"]
 
+    if not rows:
+        return image
     width = max(cv2.getTextSize(row, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)[0][0] for row in rows)
     cv2.rectangle(image, (6, 6), (width + 22, 14 + 17 * len(rows)), (24, 24, 24), -1)
     for line, row in enumerate(rows):

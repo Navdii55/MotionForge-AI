@@ -10,6 +10,16 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+CAMERA_BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
+
+
+class CameraError(RuntimeError):
+    pass
+
+
+class CameraShutdownError(CameraError):
+    pass
+
 
 @dataclass(frozen=True, slots=True)
 class CaptureFrame:
@@ -37,16 +47,18 @@ class LatestFrames(Iterator[CaptureFrame]):
             self._ready.notify()
             return True
 
-    def close(self, error: Exception | None = None) -> None:
+    def close(self, error: Exception | None = None, *, discard: bool = False) -> None:
         with self._ready:
             self._closed = True
             self._error = error
+            if discard:
+                self._frame = None
             self._ready.notify_all()
 
     def __next__(self) -> CaptureFrame:
         with self._ready:
             if not self._ready.wait_for(lambda: self._frame is not None or self._closed, timeout=5):
-                raise RuntimeError("Timed out waiting for the camera to deliver a frame.")
+                raise CameraError("Timed out waiting for the camera to deliver a frame.")
             frame, self._frame = self._frame, None
             if frame is not None:
                 return frame
@@ -83,7 +95,7 @@ def _read_frames(camera: cv2.VideoCapture, live: bool) -> Iterator[CaptureFrame]
                 if missed_reads < 3:
                     sleep(0.03)
                     continue
-                raise RuntimeError("Camera stopped returning frames. Check access or reconnect it.")
+                raise CameraError("Camera stopped returning frames. Check access or reconnect it.")
             if seq == 0:
                 raise RuntimeError("The video contains no decodable frames.")
             # shortcut: OpenCV reports EOF and late decode failures alike, use a decoder with explicit errors if needed.
@@ -107,7 +119,8 @@ def _read_frames(camera: cv2.VideoCapture, live: bool) -> Iterator[CaptureFrame]
 
 
 @contextmanager
-def open_capture(source: int | Path, width: int, height: int, *, backend: int = cv2.CAP_ANY) -> Iterator[Iterator[CaptureFrame]]:
+def open_capture(source: int | Path, width: int, height: int, *, backend: int = cv2.CAP_ANY,
+                 target_fps: int | None = None) -> Iterator[Iterator[CaptureFrame]]:
     live = isinstance(source, int)
     if not live and not source.is_file():
         raise FileNotFoundError(f"Video file not found: {source}")
@@ -115,23 +128,26 @@ def open_capture(source: int | Path, width: int, height: int, *, backend: int = 
     try:
         if not camera.isOpened():
             if live:
-                raise RuntimeError(f"Cannot open camera {source}. Check Windows camera permissions and close other camera apps.")
+                raise CameraError(f"Cannot open camera {source}. Check Windows camera permissions and close other camera apps.")
             raise RuntimeError(f"Cannot open video: {source}. Check the file and codec.")
         if live:
             camera.set(cv2.CAP_PROP_FRAME_WIDTH, width)
             camera.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+            if target_fps is not None:
+                camera.set(cv2.CAP_PROP_FPS, target_fps)
         yield _read_frames(camera, live)
     finally:
         camera.release()
 
 
 @contextmanager
-def open_latest_camera(index: int, width: int, height: int, *, backend: int = cv2.CAP_ANY) -> Iterator[LatestFrames]:
+def open_latest_camera(index: int, width: int, height: int, *, backend: int = cv2.CAP_ANY,
+                       target_fps: int | None = None) -> Iterator[LatestFrames]:
     latest = LatestFrames()
 
     def read_camera() -> None:
         try:
-            with open_capture(index, width, height, backend=backend) as frames:
+            with open_capture(index, width, height, backend=backend, target_fps=target_fps) as frames:
                 for frame in frames:
                     if not latest.offer(frame):
                         break
@@ -148,4 +164,4 @@ def open_latest_camera(index: int, width: int, height: int, *, backend: int = cv
         latest.close()
         reader.join(timeout=5)
         if reader.is_alive():
-            raise RuntimeError("Camera driver did not stop within five seconds. Close the diagnostic process to release it.")
+            raise CameraShutdownError("Camera driver did not release within five seconds. Restart the process before opening the camera again.")

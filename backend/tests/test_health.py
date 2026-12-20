@@ -8,11 +8,17 @@ client = TestClient(app)
 
 
 def test_health_reports_backend_availability():
-    response = client.get("/api/health")
+    with TestClient(app) as scoped:
+        response = scoped.get("/api/health")
 
     assert response.status_code == 200
-    assert response.json() == {
-        "status": "ok",
+    payload = response.json()
+    engine = payload.pop("engine")
+    assert engine["available"] and engine["worker_state"] == "IDLE"
+    assert set(engine["models"]) == {"lite", "full", "heavy", "hands"}
+    assert "reconstruction" in engine["features"] and engine["pose_versions"] == [1, 2]
+    assert payload.pop("status") == ("ok" if engine["streaming_ready"] else "degraded")
+    assert payload == {
         "version": "0.1.0",
         "capabilities": {
             "webcam": False,
@@ -56,7 +62,7 @@ def test_health_rejects_unlisted_origin():
 
 
 def test_unavailable_route_returns_api_error():
-    response = client.get("/api/devices")
+    response = client.get("/api/recordings")
 
     assert response.status_code == 404
     assert response.json() == {"code": "HTTP_404", "message": "Not Found"}

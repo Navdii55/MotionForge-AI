@@ -9,7 +9,7 @@ Each phase requires tests, a concise change summary, actual results and user app
 | 1.1 | Enhance the standalone CPU diagnostic with confidence-aware body overlays, two-hand tracking, tracking presets and latest-frame acquisition | Genuine webcam and hand inference, measured body-only and combined throughput, synchronized frame IDs, and clean resource release |
 | 2 | Canonical body and wrist-aligned hand skeletons, geometric angles, neutral reference, local 3D diagnostic | Axis/handedness and scale tests, synchronized orbit viewer, sparse/reordered ID checks, real body-only and combined benchmarks |
 | 3 | One Euro smoothing, optional bone-length stabilization, and raw/filtered diagnostic | Reset, anatomical wrist-anchor, and preset tests, with measured jitter, lag, and stage timing |
-| 4 | FastAPI, worker, MJPEG, WebSocket | API contract tests, bounded queues, disconnect and shutdown recovery |
+| 4 | FastAPI tracking session, shared camera worker, versioned WebSocket poses and MJPEG diagnostic | API contract tests, bounded queues, genuine inference and multi-client transport checks, disconnect, shutdown and camera release |
 | 5 | Connect approved frontend | Live uses backend only, Preview independent, errors and mode switching tested |
 | 6 | Avatar retargeting | One licensed rig, calibration, arms/squats/kicks replay, no obvious inversion |
 | 7 | Integrate hand tracking and add face tracking | Canonical finger mapping and supported face blendshapes, independent toggles and confidence |

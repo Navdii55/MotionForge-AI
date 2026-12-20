@@ -40,7 +40,7 @@ Copy-Item .\backend\.env.example .\backend\.env
 Start the API with these settings and stop it with `Ctrl+C`.
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --env-file .\backend\.env
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --ws websockets-sansio --ws-max-size 4096 --ws-ping-interval 10 --ws-ping-timeout 10 --env-file .\backend\.env
 ```
 
 Check the endpoint in another PowerShell window. Run the tests from the repository root.
@@ -50,7 +50,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 5
 .\.venv\Scripts\python.exe -m pytest .\backend\tests
 ```
 
-`GET /api/health` returns `status: "ok"`, the API version, and a capability map with every Live feature set to `false`. Uvicorn logs startup, HTTP access, and server errors to the console.
+`GET /api/health` reports API health, local model availability, worker state and transport readiness. The browser Live capability map remains disabled. Uvicorn logs startup, HTTP access and server errors. The command uses Uvicorn's Sans-I/O implementation and transport pings. [Uvicorn settings](https://uvicorn.dev/settings/)
 
 ### Environment configuration
 
@@ -61,6 +61,8 @@ VITE_API_URL="http://127.0.0.1:8000"
 ```
 
 `MOTIONFORGE_CORS_ORIGINS` in `backend/.env` accepts a comma-separated list of loopback HTTP origins. The defaults cover `localhost` and `127.0.0.1` on ports 3000 and 5173. Add the exact local frontend origin if Vite runs on another port. The server also starts with defaults when `--env-file` is omitted.
+
+`MOTIONFORGE_CAMERA_INDICES` defaults to `0`. Configure a comma-separated list of local indices from 0 through 15. The device endpoint reports that list without opening the camera.
 
 ## Phase 1.1 body and hand tracking CLI
 
@@ -275,6 +277,55 @@ The two webcam trials used identical capture and inference settings, with 15 war
 
 The seven-result native window smoke test exercised **S/P/G/K**, inspection, and Escape. Display submission and event processing measured 4.40 / 21.76 ms p50/p95 in that short interactive sample.
 
+## Phase 4 backend tracking and streaming
+
+A dedicated worker owns one camera per API process and shares capture, CPU inference, reconstruction, calibration and stabilization. Run a single Uvicorn worker. The stand-alone diagnostic and other camera applications can use that camera after the API reaches `IDLE`. The React app continues to use Preview Mode and its existing Live capability gate.
+
+Download the Lite and Hand Landmarker models with the existing instructions above. Quality mode defaults to Full and needs the Full model. Re-run the requirements install to pick up the pinned WebSocket transport. Start the API using the PowerShell command in [Python setup](#python-setup-on-windows-powershell), then run this in a second PowerShell window.
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.diagnostic --camera 0 --camera-backend dshow --preset performance --hands --frames 60
+```
+
+Stand fully in view with straight legs and arms resting at your sides during startup for the calibration request. Raise both hands during the remaining run. The diagnostic checks model and camera configuration, reports body/hand counts and canonical/stabilized positions, checks JPEGs and sequence numbers, changes smoothing, requests calibration and reset, then stops and reopens the camera. After it exits, run the standalone viewer to verify release.
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.engine.cli --camera 0 --camera-backend dshow --preset performance --hands --view-3d
+```
+
+For individual API checks, keep the session UUID returned by start. Close the preview tab before switching camera owners.
+
+```powershell
+$tracking = Invoke-RestMethod http://127.0.0.1:8000/api/tracking/start -Method Post -ContentType application/json -Body '{"camera_backend":"dshow","hands":true,"preview":{"body_overlay":true,"hand_overlay":true}}'
+Invoke-RestMethod http://127.0.0.1:8000/api/tracking/status
+Start-Process "http://127.0.0.1:8000/api/capture/$($tracking.session_id)/preview"
+Invoke-RestMethod http://127.0.0.1:8000/api/tracking/config -Method Patch -ContentType application/json -Body '{"smoothing":"responsive","preview":{"mirror":true}}'
+Invoke-RestMethod http://127.0.0.1:8000/api/tracking/calibrate -Method Post
+Invoke-RestMethod http://127.0.0.1:8000/api/tracking/metrics
+Invoke-RestMethod http://127.0.0.1:8000/api/tracking/stop -Method Post
+```
+
+The worker goes from `IDLE` to `STARTING`, `RUNNING` and `STOPPING`, returning to `IDLE` after release. Failures enter `ERROR`. Identical starts return the current session and conflicting starts return HTTP 409. Change smoothing, bone stabilization, automatic calibration and preview settings during capture. Stop and start a new session for camera, model, tracking preset, hand scheduling, adaptive inference or confidence changes. Reset clears calibration and temporal state, rebuilds the model trackers and preserves the camera session and frame ordering. The [backend contract](docs/BACKEND_SCHEMA.md#phase-4-tracking) details the REST settings, pose versions, and MJPEG headers.
+
+Keep the development server on loopback with proxy headers disabled. Tracking checks the loopback peer, Host and allowed browser origin. The server accepts allowlisted camera indices and caps combined streaming clients at eight. The local API relies on the operating system's user and camera permissions. Public deployment requires authentication, transport security and additional request limits.
+
+### Measured Phase 4 results
+
+The Windows DirectShow webcam negotiated 640×480 in Performance mode with Pose Lite and hand inference enabled every third frame. The camera exercises captured no person. Each API row measures 60 or more processed frames after ten startup frames. Stage times are medians of sampled API metrics.
+
+| Consumers | Capture / processed FPS | Aggregate WS FPS | Body / hand ms | Reconstruction / smoothing ms | JSON / JPEG ms | Dropped |
+|---|---:|---:|---:|---:|---:|---:|
+| Standalone headless | 10.0 / 9.9 | — | 30.92 / 28.47 | 0.035 / 0.037 | — | 0 |
+| API only | 10.34 / 9.92 | — | 15.35 / 11.52 | 0.017 / 0.019 | — | 0 |
+| 1 WebSocket | 10.52 / 10.01 | 10.01 | 14.93 / 12.24 | 0.018 / 0.019 | 0.061 / — | 0 |
+| 2 WebSockets, 2 previews | 10.54 / 9.93 | 19.87 | 15.67 / 11.92 | 0.021 / 0.022 | 0.066 / 0.952 | 0 |
+
+The standalone sample came later, with roughly the same frame rate and higher inference times. The samples do not establish a backend inference speedup. API process CPU was 29–35% of one logical core across the three rows, versus 54% for the standalone sample.
+
+A separate Uvicorn Sans-I/O run fed a 1024×956 prerecorded full-body fixture through the same worker. Real inference produced 33 body landmarks and 21 per hand on scheduled hand frames. Both WebSocket clients received canonical and stabilized positions. Both MJPEG clients received valid JPEGs. At 25.0 input FPS, the worker processed 21.69 FPS with nine capture drops and delivered 43.38 aggregate WebSocket messages per second. Sampled body, hand, reconstruction, smoothing, JSON and JPEG medians were 21.04, 31.46, 0.48, 0.87, 2.68 and 4.23 ms respectively. Process CPU averaged about 175% of one logical core during tracking. The Windows working set was approximately 125 MiB after stop and reopen checks. The fixture's posture correctly failed neutral calibration. Mocked neutral landmarks verify the acceptance path.
+
+To repeat the camera comparison under a consistent lighting and pose setup, run the diagnostic sequentially with `--benchmark --websockets 0 --previews 0`, `--benchmark --websockets 1 --previews 0`, and `--benchmark --websockets 2 --previews 2`. Run the standalone command with `--reconstruct --headless --warmup-frames 10 --frames 60` in place of `--view-3d`. Camera acquisition varies with exposure and driver settings. The reported capture-to-skeleton time starts when the driver delivers a frame. Independent preview and pose transports may skip different frames.
+
 ## Operating Modes
 
 1. **Preview Mode**
@@ -284,7 +335,7 @@ The seven-result native window smoke test exercised **S/P/G/K**, inspection, and
    - Persists Preview recordings and export history locally in IndexedDB.
 2. **Live AI Mode**
    - Shows the connection status of the Python API and enables features only when the API advertises their capability.
-   - Phase 1.1 body and hand tracking runs through the standalone CLI. Browser device discovery, Live capture, upload, calibration, recordings, and export capabilities remain unavailable.
+   - Phase 4 provides local backend streaming through the diagnostic client. Browser device discovery, Live capture, upload, calibration, recordings, and export capabilities remain gated.
 
 ## Current Limitations & Future Backend Features
 
@@ -293,10 +344,10 @@ The seven-result native window smoke test exercised **S/P/G/K**, inspection, and
 
 ## Architecture notes
 
-- The implementation plan places the API in Phase 4. The current Phase 0 brief brings forward the FastAPI shell and health check.
+- Phase 0 introduced the FastAPI shell and health check. Phase 4 adds the managed engine and transport routes.
 - The technical requirements show the frontend under `frontend/` on port 5173. The existing Vite app occupies the repository root and starts on port 3000.
 - The frontend currently computes joint angles from Live packets and smooths recorded motion for playback. Core Live motion processing and analytics belong in Python as those services are implemented. Preview uses local motion fixtures and browser JSON/CSV exports.
-- The pose contract identifies landmarks by ID. The frontend validator accepts shorter arrays, while the Live adapter reads hips at array positions 23 and 24. Packet ordering and missing-joint behavior need to be aligned before integrating the stream.
+- The frontend validates sparse pose arrays and looks up landmarks by ID, including both hips.
 
 ## Project Documentation
 
