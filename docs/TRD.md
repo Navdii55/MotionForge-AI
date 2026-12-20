@@ -12,6 +12,8 @@ Use MediaPipe Pose Landmarker Lite initially; 33 image and world landmarks. Conv
 
 Filter with confidence gating and One Euro filter using actual delta time. Mark missing joints invalid; hold briefly then fade/mark lost. Reset filters on source change. Derive bone directions, parent-local quaternions (xyzw), rest-pose offsets and stable twist using secondary axes. Normalize quaternions and enforce sign continuity. Use fixed rig lengths and optional IK; do not promise exact feet/root translation. Hand and face tasks added independently; 21 landmarks per hand, supported face blendshapes. MotionBERT optional offline refinement after benchmark and license review.
 
+Phase 1.1 adds a local OpenCV diagnostic with a one-frame webcam handoff, one pending pose result, and optional Hand Landmarker inference sampled on the same frame and timestamp. Reliable body wrist proximity, model handedness, and recent association help resolve anatomical sides. Skipped and missing hands stay empty. Presets change input size, scheduling, or the selected pose model explicitly. Preview mirroring occurs after inference. Phase 2 handles canonical coordinates, and Phase 3 owns temporal filtering.
+
 ## Performance and security
 Single inference worker, bounded queues, drop stale live frames, limit WebSocket send rate, release camera on stop/error/shutdown. Track capture/inference/render FPS separately and latency with defined clocks. CPU first; benchmark optional CUDA models on 4 GB VRAM. Limit uploads by size/type/duration; validate decoded media, sanitize names, use generated IDs and safe paths. Bind localhost only, validate Origin for WebSocket, restrict CORS, avoid logging raw frames. No secrets in Vite variables. No public deployment without auth and transport security.
 

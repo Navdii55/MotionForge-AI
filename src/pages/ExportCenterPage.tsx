@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Download } from 'lucide-react';
-import type { ExportHistoryItem, RecordingSession } from '@/src/types/motion';
+import type { ExportHistoryItem } from '@/src/types/motion';
 import { apiClient } from '@/src/services/apiClient';
 import { useLibraryStore } from '@/src/stores/useLibraryStore';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
@@ -39,11 +39,9 @@ export const ExportCenterPage: React.FC = () => {
 
   const previewRecordings = useLibraryStore((s) => s.previewRecordings);
   const liveRecordings = useLibraryStore((s) => s.liveRecordings);
-  const loadedLiveMotions = useLibraryStore((s) => s.loadedLiveMotions);
   const exportHistory = useLibraryStore((s) => s.exportHistory);
   const storageError = useLibraryStore((s) => s.storageError);
   const addExportHistory = useLibraryStore((s) => s.addExportHistory);
-  const fetchLiveRecordingMotion = useLibraryStore((s) => s.fetchLiveRecordingMotion);
 
   const activeRecordingId = usePlaybackStore((s) => s.activeRecordingId);
 
@@ -103,8 +101,8 @@ export const ExportCenterPage: React.FC = () => {
   }, [selectedMeta?.id, selectedMeta?.frame_count, selectedMeta?.fps, selectedMeta?.name]);
 
   const isFormatAvailable = (fmt: ExportFormat): boolean => {
-    if (mode === 'live' && backendStatus === 'connected') {
-      return Boolean(backendCapabilities?.exporters?.[fmt]);
+    if (mode === 'live') {
+      return backendStatus === 'connected' && backendCapabilities?.exporters?.[fmt] === true;
     }
     return fmt === 'json' || fmt === 'csv';
   };
@@ -125,7 +123,7 @@ export const ExportCenterPage: React.FC = () => {
     setProgress(25);
     setExportStatus(null);
 
-    if (mode === 'live' && backendStatus === 'connected') {
+    if (mode === 'live') {
       try {
         const job = await apiClient.createExport({
           recording_id: selectedMeta.id,
@@ -155,17 +153,7 @@ export const ExportCenterPage: React.FC = () => {
       return;
     }
 
-    // Strict mode isolation on client-side JSON / CSV export
-    let session: RecordingSession | undefined =
-      mode === 'preview'
-        ? previewRecordings.find((r) => r.id === selectedMeta.id)
-        : loadedLiveMotions[selectedMeta.id];
-    if (!session && mode === 'live') {
-      const meta = liveRecordings.find((r) => r.id === selectedMeta.id);
-      if (meta) {
-        session = (await fetchLiveRecordingMotion(meta)) ?? undefined;
-      }
-    }
+    const session = previewRecordings.find((r) => r.id === selectedMeta.id);
 
     if (!session) {
       setProgress(null);

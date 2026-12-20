@@ -35,6 +35,8 @@ Server messages: pose, status, error. Example pose:
 ```
 Example is abbreviated; body packets contain 33 entries when available. Missing coordinates null, not zero. Confidence is model-derived visibility/presence, not calibrated accuracy. Quaternion xyzw, parent-local; world estimates in meters, image normalized. Status values starting/tracked/low_confidence/no_person/stale/stopped/error. Client discards stale/out-of-order frames. No unbounded queues. Preview fixtures use source=preview and never originate from Live endpoint.
 
+Phase 1.1's local Python frame keeps the body landmarks and each anatomical hand in separate fields. Body world coordinates are hip-centered and each hand has its own hand-centered world coordinates. An associated hand carries model handedness and its classification score, with no derived finger confidence. The standalone diagnostic does not change the REST capabilities or the future canonical WebSocket schema.
+
 ## SQLite tables
 - capture_sessions(id PK, source, state, started_at, ended_at, config_json)
 - recordings(id PK, session_id FK, name, duration_ms, frame_count, motion_path, state, created_at)

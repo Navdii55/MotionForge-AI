@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useLibraryStore } from '@/src/stores/useLibraryStore';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
-import { useStudioStore } from '@/src/stores/useStudioStore';
+import { hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
 import { Button } from '@/src/components/ui/button';
 import {
   Dialog,
@@ -27,7 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 export const MotionLibraryPage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
-  const backendStatus = useStudioStore((s) => s.backendStatus);
+  const recordingsAvailable = useStudioStore((s) => hasLiveCapability(s, 'recordings'));
   const setPage = useStudioStore((s) => s.setPage);
 
   const previewRecordings = useLibraryStore((s) => s.previewRecordings);
@@ -201,7 +201,7 @@ export const MotionLibraryPage: React.FC = () => {
             <Button
               size="sm"
               variant="secondary"
-              disabled={backendStatus !== 'connected' || loadingLive}
+              disabled={!recordingsAvailable || loadingLive}
               onClick={() => void fetchLiveRecordings()}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingLive ? 'animate-spin' : ''}`} />
@@ -237,14 +237,14 @@ export const MotionLibraryPage: React.FC = () => {
       )}
 
       {/* Content */}
-      {mode === 'live' && backendStatus !== 'connected' ? (
+      {mode === 'live' && !recordingsAvailable ? (
         <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-[var(--mf-border)] bg-[var(--mf-surface-elevated)] p-8 text-center">
           <p className="font-display text-sm font-semibold text-[var(--mf-text)]">
-            Live Library Requires Python Backend
+            Live Library Unavailable
           </p>
           <p className="mt-1 max-w-sm text-xs text-[var(--mf-text-muted)]">
             {liveLoadError ||
-              'Connect the local FastAPI + SQLite server to browse live motion capture recordings. Preview recordings remain isolated in Preview mode.'}
+              'Live recordings require a Python backend with recording support.'}
           </p>
         </div>
       ) : normalizedItems.length === 0 ? (

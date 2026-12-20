@@ -6,12 +6,13 @@ Each phase requires tests, a concise change summary, actual results and user app
 |---|---|---|
 | 0 | Approve docs; scaffold repo; verify Python/Node and camera; generate AI Studio frontend | Docs approved, frontend builds, preview clearly labeled, environment checks pass |
 | 1 | Python capture and MediaPipe body tracking | Webcam and video work, 33 landmarks, no-person handling, camera release tests |
+| 1.1 | Enhance the standalone CPU diagnostic with confidence-aware body overlays, two-hand tracking, tracking presets and latest-frame acquisition | Genuine webcam and hand inference, measured body-only and combined throughput, synchronized frame IDs, and clean resource release |
 | 2 | Canonical coordinates and 3D skeleton | Axis/handedness tests, orbit viewer, valid bone hierarchy |
 | 3 | Confidence, One Euro filter, rotations | Synthetic rotation tests, measured jitter improvement and delay reported |
 | 4 | FastAPI, worker, MJPEG, WebSocket | API contract tests, bounded queues, disconnect and shutdown recovery |
 | 5 | Connect approved frontend | Live uses backend only, Preview independent, errors and mode switching tested |
 | 6 | Avatar retargeting | One licensed rig, calibration, arms/squats/kicks replay, no obvious inversion |
-| 7 | Hand and face tracking | Finger and supported blendshape mapping; independent toggles and confidence |
+| 7 | Integrate hand tracking and add face tracking | Canonical finger mapping and supported face blendshapes, independent toggles and confidence |
 | 8 | Recording/library/editor | Save/reopen, timestamp playback, trim/loop, restart persistence |
 | 9 | Export | JSON schema validation, BVH Blender round-trip; GLB/FBX optional until verified |
 | 10 | Analytics and optional MotionBERT | Correct synthetic joint angles, measured performance; compare advanced model before adoption |

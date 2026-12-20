@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { AVATAR_PRESETS } from '@/src/data/avatars';
 import { HUMANOID_BONE_HIERARCHY } from '@/src/data/skeletonTopology';
 import { useActiveFrame } from '@/src/hooks/useActiveFrame';
-import { useStudioStore } from '@/src/stores/useStudioStore';
+import { hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
 import { ArticulatedAvatar, inspectGlbCompatibility } from '@/src/three/ArticulatedAvatar';
 import { SkeletonVisualizer } from '@/src/three/SkeletonVisualizer';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
@@ -24,7 +24,7 @@ const MATERIAL_SWATCHES = [
 
 export const AvatarStudioPage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
-  const backendStatus = useStudioStore((s) => s.backendStatus);
+  const calibrationAvailable = useStudioStore((s) => hasLiveCapability(s, 'calibration'));
   const liveCaptureActive = useStudioStore((s) => s.liveCaptureActive);
   const selectedAvatarId = useStudioStore((s) => s.selectedAvatarId);
   const avatarScale = useStudioStore((s) => s.avatarScale);
@@ -58,7 +58,7 @@ export const AvatarStudioPage: React.FC = () => {
 
   const calibrateDisabled =
     mode === 'live'
-      ? backendStatus !== 'connected' || !liveCaptureActive
+      ? !calibrationAvailable || !liveCaptureActive
       : !frame;
 
   const handleGlbUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {

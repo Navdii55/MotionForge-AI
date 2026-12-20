@@ -15,6 +15,9 @@ export interface HealthResponse {
     pose_landmarker: boolean;
     hand_landmarker: boolean;
     face_landmarker: boolean;
+    calibration?: boolean;
+    recordings?: boolean;
+    settings?: boolean;
     exporters: {
       json: boolean;
       csv: boolean;

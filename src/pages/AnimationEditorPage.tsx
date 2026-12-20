@@ -5,7 +5,7 @@ import { useActiveFrame } from '@/src/hooks/useActiveFrame';
 import { apiClient } from '@/src/services/apiClient';
 import { useLibraryStore } from '@/src/stores/useLibraryStore';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
-import { useStudioStore } from '@/src/stores/useStudioStore';
+import { hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
 import { ArticulatedAvatar } from '@/src/three/ArticulatedAvatar';
 import { SkeletonVisualizer } from '@/src/three/SkeletonVisualizer';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
@@ -17,7 +17,7 @@ import { Tooltip } from '@/src/components/ui/tooltip';
 
 export const AnimationEditorPage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
-  const backendStatus = useStudioStore((s) => s.backendStatus);
+  const recordingsAvailable = useStudioStore((s) => hasLiveCapability(s, 'recordings'));
   const selectedAvatarId = useStudioStore((s) => s.selectedAvatarId);
   const showJoints = useStudioStore((s) => s.showJoints);
   const showFloorGrid = useStudioStore((s) => s.showFloorGrid);
@@ -68,8 +68,8 @@ export const AnimationEditorPage: React.FC = () => {
     const trimEndMs = Math.round((trimEndFrame / Math.max(1, fps)) * 1000);
 
     if (mode === 'live') {
-      if (!activeRecordingId || backendStatus !== 'connected') {
-        showNotice('Connect the Python backend and load a Live recording before saving.', true);
+      if (!activeRecordingId || !recordingsAvailable) {
+        showNotice('Saving requires a backend with recording support and an open Live recording.', true);
         return;
       }
       try {
@@ -275,7 +275,7 @@ export const AnimationEditorPage: React.FC = () => {
           <Button
             size="sm"
             variant="primary"
-            disabled={mode === 'live' && (!activeLiveRec || backendStatus !== 'connected')}
+            disabled={mode === 'live' && (!activeLiveRec || !recordingsAvailable)}
             onClick={() => void handleSaveAnimation()}
           >
             <Save className="h-3.5 w-3.5" />

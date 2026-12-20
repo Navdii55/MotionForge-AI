@@ -20,6 +20,9 @@ def test_health_reports_backend_availability():
             "pose_landmarker": False,
             "hand_landmarker": False,
             "face_landmarker": False,
+            "calibration": False,
+            "recordings": False,
+            "settings": False,
             "exporters": {"json": False, "csv": False, "bvh": False, "glb": False, "fbx": False},
         },
     }

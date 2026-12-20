@@ -146,6 +146,17 @@ export interface StudioState {
   resetSessionState: () => void;
 }
 
+export function hasLiveCapability(
+  state: Pick<StudioState, 'backendStatus' | 'backendCapabilities'>,
+  capability: Exclude<keyof HealthResponse['capabilities'], 'exporters'>,
+): boolean {
+  return state.backendStatus === 'connected' && state.backendCapabilities?.[capability] === true;
+}
+
+export function canCaptureLive(state: StudioState): boolean {
+  return hasLiveCapability(state, 'webcam') && hasLiveCapability(state, 'pose_landmarker');
+}
+
 export const useStudioStore = create<StudioState>((set, get) => ({
   activePage: 'live-capture',
   mode: 'preview',
@@ -259,10 +270,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setTrackingControl: (key, value) => {
     set({ [key]: value } as Partial<StudioState>);
-    const { mode, backendStatus } = get();
+    const state = get();
     if (
-      mode === 'live' &&
-      backendStatus === 'connected' &&
+      state.mode === 'live' &&
+      hasLiveCapability(state, 'settings') &&
       (key === 'motionSmoothing' ||
         key === 'confidenceThreshold' ||
         key === 'trackingQuality' ||
@@ -298,10 +309,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     try {
       const health = await apiClient.getHealth();
       let devices: CaptureDevice[] = [];
-      try {
-        devices = await apiClient.getDevices();
-      } catch {
-        devices = [];
+      if (health.capabilities.webcam) {
+        try {
+          devices = await apiClient.getDevices();
+        } catch {
+          devices = [];
+        }
       }
       set({
         backendStatus: 'connected',
@@ -334,8 +347,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   startLiveCapture: async (cameraId, width, height, fps) => {
     const state = get();
-    if (state.backendStatus !== 'connected') {
-      set({ liveError: 'Cannot start capture while Python backend is disconnected.' });
+    if (state.mode !== 'live' || !canCaptureLive(state)) {
+      set({ liveError: 'Live capture requires an API with camera and pose streaming support.' });
       return;
     }
     set({ liveTrackingState: 'starting', liveError: null, liveLatestFrame: null, liveMetrics: null });
@@ -462,7 +475,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   calibrateSession: async (referenceFrame) => {
-    const { mode, liveSessionId, liveCaptureActive, backendStatus } = get();
+    const state = get();
+    const { mode, liveSessionId, liveCaptureActive } = state;
     if (mode === 'preview') {
       if (!referenceFrame) {
         return { ok: false, message: 'No preview frame available to calibrate.' };
@@ -486,7 +500,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return { ok: true, message: 'Calibrated neutral root & pelvis orientation from current frame.' };
     }
 
-    if (backendStatus !== 'connected' || !liveCaptureActive || !liveSessionId) {
+    if (!hasLiveCapability(state, 'calibration')) {
+      return { ok: false, message: 'Live calibration is unavailable.' };
+    }
+    if (!liveCaptureActive || !liveSessionId) {
       return { ok: false, message: 'Start an active Live AI capture session before calibrating.' };
     }
     try {
@@ -507,8 +524,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   clearCalibration: () => set({ isCalibrated: false, calibratedAt: null, calibrationOffset: null }),
 
   startLiveRecording: async () => {
-    const sessionId = get().liveSessionId;
-    if (!sessionId) return;
+    const state = get();
+    const sessionId = state.liveSessionId;
+    if (!sessionId || !hasLiveCapability(state, 'recordings')) return;
     try {
       const res = await apiClient.startRecording(sessionId);
       set({

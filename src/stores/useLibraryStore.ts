@@ -12,6 +12,7 @@ import {
 } from '@/src/utils/localDb';
 import { apiClient } from '@/src/services/apiClient';
 import { useSettingsStore } from '@/src/stores/useSettingsStore';
+import { hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
 
 export interface LibraryState {
   previewRecordings: RecordingSession[];
@@ -235,6 +236,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   fetchLiveRecordings: async () => {
+    if (!hasLiveCapability(useStudioStore.getState(), 'recordings')) return;
     set({ loadingLive: true, liveLoadError: null });
     try {
       const res = await apiClient.getRecordings(1, 100);
@@ -248,6 +250,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   fetchLiveRecordingMotion: async (meta) => {
+    if (!hasLiveCapability(useStudioStore.getState(), 'recordings')) return null;
     const cached = get().loadedLiveMotions[meta.id];
     if (cached) return cached;
     try {
@@ -281,6 +284,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   renameLiveRecording: async (id, name) => {
+    if (!hasLiveCapability(useStudioStore.getState(), 'recordings')) throw new Error('Live recordings are unavailable.');
     const updated = await apiClient.renameRecording(id, name.trim());
     set((s) => ({
       liveRecordings: s.liveRecordings.map((r) => (r.id === id ? updated : r)),
@@ -288,6 +292,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   deleteLiveRecording: async (id) => {
+    if (!hasLiveCapability(useStudioStore.getState(), 'recordings')) throw new Error('Live recordings are unavailable.');
     await apiClient.deleteRecording(id);
     set((s) => {
       const nextLoaded = { ...s.loadedLiveMotions };

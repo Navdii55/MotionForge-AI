@@ -12,7 +12,7 @@ import {
 import { apiClient } from '@/src/services/apiClient';
 import { useLibraryStore } from '@/src/stores/useLibraryStore';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
-import { useStudioStore } from '@/src/stores/useStudioStore';
+import { canCaptureLive, hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
 import { ArticulatedAvatar } from '@/src/three/ArticulatedAvatar';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
 import { Button } from '@/src/components/ui/button';
@@ -21,6 +21,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 export const WorkspacePage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
   const backendStatus = useStudioStore((s) => s.backendStatus);
+  const liveCaptureAvailable = useStudioStore(canCaptureLive);
+  const videoUploadAvailable = useStudioStore((s) => hasLiveCapability(s, 'video_upload'));
   const availableDevices = useStudioStore((s) => s.availableDevices);
   const selectedAvatarId = useStudioStore((s) => s.selectedAvatarId);
   const motionSmoothing = useStudioStore((s) => s.motionSmoothing);
@@ -119,7 +121,7 @@ export const WorkspacePage: React.FC = () => {
     e.target.value = '';
     if (!file) return;
 
-    if (mode !== 'live' || backendStatus !== 'connected') {
+    if (mode !== 'live' || !videoUploadAvailable) {
       setUploadStatus(
         'Video pose inference requires Live AI mode with the Python FastAPI + MediaPipe backend connected.'
       );
@@ -146,7 +148,7 @@ export const WorkspacePage: React.FC = () => {
             <Camera className="h-3.5 w-3.5" />
             New Capture
           </Button>
-          <Button variant="secondary" size="md" onClick={() => fileInputRef.current?.click()}>
+          <Button variant="secondary" size="md" disabled={mode === 'live' && !videoUploadAvailable} onClick={() => fileInputRef.current?.click()}>
             <Upload className="h-3.5 w-3.5" />
             Import Video
           </Button>
@@ -197,7 +199,7 @@ export const WorkspacePage: React.FC = () => {
               Cameras:{' '}
               <strong className="font-medium text-[var(--mf-text)]">
                 {mode === 'live'
-                  ? backendStatus === 'connected'
+                  ? liveCaptureAvailable
                     ? `${availableDevices.length} detected`
                     : 'Unavailable'
                   : 'Preview Mode'}

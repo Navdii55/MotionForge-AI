@@ -15,7 +15,7 @@ import type { CameraPreset } from '@/src/types/studio';
 import { useActiveFrame } from '@/src/hooks/useActiveFrame';
 import { useLibraryStore } from '@/src/stores/useLibraryStore';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
-import { useStudioStore } from '@/src/stores/useStudioStore';
+import { hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
 import { ArticulatedAvatar } from '@/src/three/ArticulatedAvatar';
 import { SkeletonVisualizer } from '@/src/three/SkeletonVisualizer';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
@@ -27,7 +27,7 @@ import { Tooltip } from '@/src/components/ui/tooltip';
 
 export const LiveCapturePage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
-  const backendStatus = useStudioStore((s) => s.backendStatus);
+  const recordingsAvailable = useStudioStore((s) => hasLiveCapability(s, 'recordings'));
   const liveCaptureActive = useStudioStore((s) => s.liveCaptureActive);
   const liveRecordingActive = useStudioStore((s) => s.liveRecordingActive);
   const liveRecordingStartMs = useStudioStore((s) => s.liveRecordingStartMs);
@@ -215,7 +215,7 @@ export const LiveCapturePage: React.FC = () => {
     { id: 'rear', label: 'Rear' },
   ];
 
-  const liveRecordDisabled = mode === 'live' && (backendStatus !== 'connected' || !liveCaptureActive);
+  const liveRecordDisabled = mode === 'live' && (!recordingsAvailable || !liveCaptureActive);
   const saveDisabled =
     mode === 'live'
       ? !liveRecordingActive

@@ -16,7 +16,7 @@ import { SKELETON_CONNECTIONS } from '@/src/data/skeletonTopology';
 import { PREVIEW_SEQUENCES } from '@/src/data/previewMotions';
 import { apiClient } from '@/src/services/apiClient';
 import { useSettingsStore } from '@/src/stores/useSettingsStore';
-import { useStudioStore } from '@/src/stores/useStudioStore';
+import { canCaptureLive, useStudioStore } from '@/src/stores/useStudioStore';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
 import { Button } from '@/src/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/src/components/ui/select';
@@ -29,6 +29,7 @@ interface CameraFeedViewportProps {
 export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame }) => {
   const mode = useStudioStore((s) => s.mode);
   const backendStatus = useStudioStore((s) => s.backendStatus);
+  const liveCaptureAvailable = useStudioStore(canCaptureLive);
   const backendError = useStudioStore((s) => s.backendError);
   const availableDevices = useStudioStore((s) => s.availableDevices);
   const liveSessionId = useStudioStore((s) => s.liveSessionId);
@@ -244,7 +245,7 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
               <SelectTrigger
                 className="h-7 w-36 text-[11px]"
                 aria-label="Camera device"
-                disabled={backendStatus !== 'connected' || liveCaptureActive}
+                disabled={!liveCaptureAvailable || liveCaptureActive}
               >
                 <SelectValue placeholder="Select camera" />
               </SelectTrigger>
@@ -265,7 +266,7 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
           <Select
             value={resolution}
             onValueChange={(v) => updateSetting('resolution', v as typeof resolution)}
-            disabled={mode === 'live' && liveCaptureActive}
+            disabled={mode === 'live' && (!liveCaptureAvailable || liveCaptureActive)}
           >
             <SelectTrigger className="h-7 w-24 text-[11px]" aria-label="Resolution">
               <SelectValue />
@@ -434,15 +435,17 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
           <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
             <Camera className="h-8 w-8 text-[#B9F568] mb-3" />
             <p className="font-display text-sm font-semibold text-[#F5F4F0]">
-              Backend Connected — Ready for Capture
+              {liveCaptureAvailable ? 'Backend Connected — Ready for Capture' : 'Live Capture Unavailable'}
             </p>
             <p className="mt-1 max-w-sm text-xs text-[#9E9D98]">
-              Select a camera source and resolution above, then start capture to stream real-time pose packets.
+              {liveCaptureAvailable
+                ? 'Select a camera source and resolution above, then start capture to stream real-time pose packets.'
+                : 'The connected backend does not provide live camera and pose streaming.'}
             </p>
             {liveError && (
               <p className="mt-2 text-xs text-[#FCA5A5]">{liveError}</p>
             )}
-            <Button variant="primary" size="md" className="mt-4" onClick={handleStartLive}>
+            <Button variant="primary" size="md" className="mt-4" disabled={!liveCaptureAvailable} onClick={handleStartLive}>
               <Play className="h-3.5 w-3.5" />
               Start Live Capture
             </Button>
@@ -462,7 +465,7 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
                   ? 'Backend Offline'
                   : liveCaptureActive
                     ? liveTrackingState
-                    : 'Standby'}
+                    : liveCaptureAvailable ? 'Standby' : 'Unavailable'}
             </strong>
           </span>
           <span className="text-[var(--mf-text-subtle)]">·</span>
