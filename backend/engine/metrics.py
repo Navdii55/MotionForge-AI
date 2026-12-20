@@ -6,6 +6,7 @@ import numpy as np
 from .capture import CaptureFrame
 from .pose import PoseFrame
 from .skeleton import SkeletonFrame
+from .stabilization import StabilizedFrame
 
 
 class RunMetrics:
@@ -19,9 +20,12 @@ class RunMetrics:
         self.processing = deque(maxlen=600)
         self.reconstruction = deque(maxlen=600)
         self.render = deque(maxlen=600)
+        self.stages = {name: deque(maxlen=600) for name in ("acquisition_ms", "filter_ms", "bone_ms", "overlay_ms", "raster_ms", "display_ms")}
+        self.corrected_bones = 0
         self.both_aligned = 0
 
-    def add(self, frame: CaptureFrame, pose: PoseFrame, skeleton: SkeletonFrame | None = None, render_ms: float | None = None) -> None:
+    def add(self, frame: CaptureFrame, pose: PoseFrame, skeleton: SkeletonFrame | None = None, render_ms: float | None = None,
+            *, motion: StabilizedFrame | None = None, overlay_ms=None, raster_ms=None, display_ms=None) -> None:
         wall, cpu = perf_counter(), process_time()
         if self.count == 0:
             self.first_seq, self.first_ms, self.first_wall, self.first_cpu = frame.seq, frame.t_ms, wall, cpu
@@ -47,13 +51,20 @@ class RunMetrics:
                                       and skeleton.right_hand and skeleton.right_hand.aligned)
         if render_ms is not None:
             self.render.append(render_ms)
+        for name, value in (("acquisition_ms", frame.acquisition_ms), ("overlay_ms", overlay_ms), ("raster_ms", raster_ms),
+                            ("display_ms", display_ms), ("filter_ms", motion.filter_ms if motion else None),
+                            ("bone_ms", motion.bone_ms if motion else None)):
+            if value is not None:
+                self.stages[name].append(value)
+        if motion is not None:
+            self.corrected_bones += motion.corrected_bones
 
     def summary(self) -> dict:
         def latency(samples):
             if not samples:
                 return None
             p50, p95 = np.percentile(samples, [50, 95])
-            return {"p50": round(float(p50), 1), "p95": round(float(p95), 1), "n": len(samples)}
+            return {"p50": round(float(p50), 3), "p95": round(float(p95), 3), "n": len(samples)}
 
         result = {
             "frames": self.count, "body_detected": self.tracked, "hands_detected": self.hand_frames,
@@ -64,5 +75,6 @@ class RunMetrics:
         }
         if self.reconstruction:
             result.update(reconstruction_ms=latency(self.reconstruction), render_ms=latency(self.render),
-                          both_hands_aligned=self.both_aligned)
+                          both_hands_aligned=self.both_aligned, corrected_bones=self.corrected_bones)
+        result.update({name: latency(samples) for name, samples in self.stages.items() if samples})
         return result

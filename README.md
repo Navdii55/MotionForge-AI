@@ -206,6 +206,75 @@ Phase 1.1 measured **26.3 / 23.7**, **25.9 / 29.4**, and **29.3 / 19.7** process
 
 A separate prerecorded test held a [public full-body photo with both hands visible](https://dobayouyoga.com/goddess/) for every frame at 1024×956. Genuine Full pose and hand inference aligned both hands to their matching body wrists on **60/60** measured frames. It processed **6.1 FPS**, dropped **0** frames, and used **256.2 MiB** peak working set. Body inference was **51.2 / 75.1 ms**, hand inference **68.3 / 108.0 ms**, 3D reconstruction **1.2 / 1.8 ms**, and rasterization **21.8 / 30.2 ms** (median / p95). This fixture measures sustained visibility on a still subject.
 
+## Phase 3 motion stabilization
+
+The 3D diagnostic defaults to **Balanced** smoothing, independently of the capture/pose quality preset. The camera panel shows the original 2D MediaPipe detections. In 3D, **Raw** means the original Phase 2 canonical reconstruction. **Filtered** uses the same coordinate system and frame IDs with the improved positions and recomputed bones, angles, and orientation bases. **Overlay** shows the filtered skeleton in the usual anatomical colors and the raw skeleton as thin muted lines. Select a joint to see both canonical positions and the available angle estimates.
+
+| Smoothing preset | Body min cutoff / beta / derivative cutoff | Finger min cutoff / beta / derivative cutoff |
+|---|---|---|
+| Off | Original reconstruction | Original reconstruction |
+| Responsive | 5 / 8 / 2 | 7 / 12 / 2 |
+| Balanced | 2 / 6 / 1.5 | 3 / 14 / 2 |
+| Stable | 0.8 / 3 / 1 | 1.4 / 8 / 1.4 |
+
+[One Euro Filter](https://gery.casiez.net/1euro/) runs independently on each X, Y, and Z coordinate. For an interval `dt` in seconds, `alpha(f) = dt / (dt + 1/(2πf))`. It first smooths the measured velocity `(current - previous_raw) / dt` at the derivative cutoff, then blends position with cutoff `min_cutoff + beta × abs(filtered_velocity)`. Cutoffs are in Hz and beta converts m/s to Hz. Lower minimum cutoff gives stronger stationary smoothing. Higher beta reduces lag when a joint moves quickly and can pass more fast noise. A lower derivative cutoff slows changes in the measured speed.
+
+Each hand filters its wrist-relative metric geometry separately, then attaches current landmarks to its stabilized anatomical wrist. Skipped hand samples are empty. A genuinely missed scheduled sample, missing wrist, tracking loss, source or preset reset, nonmonotonic time, or a gap above 350 ms clears the corresponding state. Reacquired joints start at the current observation.
+
+`--bones` applies optional corrections to observed upper and lower arm and leg spans. Press **N** or use `--calibrate` in a neutral stance to take reference lengths from Phase 2 calibration. Without calibration, a segment needs 12 consecutive confident observations within a 12% median-relative spread before adopting a median reference. When eligible, a correction moves 60% of the difference toward its reference and is limited to 8% of the measured length each frame. It retains the observed direction and moves descendants together. Calibrated hand measurements can constrain inner finger links when the hand is anchored and its classification score is at least 0.65. OFF bypasses both filtering and bone corrections.
+
+| Key | Stabilization action |
+|---|---|
+| S | Toggle smoothing and restore the last enabled preset |
+| P | Cycle Off, Responsive, Balanced, and Stable |
+| G | Cycle Filtered, Raw, and Overlay |
+| K | Toggle bone stabilization |
+
+Run each PowerShell example from the repository root after the Phase 2 setup.
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.engine.cli --camera 0 --camera-backend dshow --preset quality --hands --view-3d
+.\.venv\Scripts\python.exe -m backend.engine.cli --camera 0 --preset quality --hands --view-3d --smoothing stable --bones --calibrate --skeleton-view overlay
+.\.venv\Scripts\python.exe -m backend.engine.cli --video 'C:\path\to\clip.mp4' --hands --view-3d --smoothing responsive --body-min-cutoff 4 --body-beta 8 --body-derivative-cutoff 2 --finger-min-cutoff 6 --finger-beta 12 --finger-derivative-cutoff 2
+.\.venv\Scripts\python.exe -m backend.engine.cli --video 'C:\path\to\clip.mp4' --preset quality --hands --view-3d --headless --smoothing balanced --warmup-frames 10 --frames 60
+.\.venv\Scripts\python.exe -m backend.tests.test_stabilization
+```
+
+Use `--no-smoothing` or `--smoothing off` for the matched baseline, and `--no-bones` to disable length corrections. `--reconstruct --headless` measures filtering without rasterizing. The JSON summary reports median/p95 acquisition or decode calls, both model calls, reconstruction, temporal filtering including geometry refresh, bone constraints, 2D overlay generation, 3D raster, and display update. `--view-3d --headless` rasterizes in memory. Display timing measures the HighGUI submission and event call, and camera read timing includes driver wait time.
+
+For a manual check, keep the camera and pose preset fixed. Hold still, raise an arm slowly, make a controlled fast gesture, then move individual fingers. Use **G** and click a wrist, elbow, or finger to compare coordinates and angles. Try **S/P** during motion, cover one hand briefly, and step out and re-enter. Check that the hand disappears during loss and reappears at its current wrist. Toggle **K** on an accepted neutral reference and compare limbs in both views.
+
+Strong filtering can add delay and attenuate brief peaks. Monocular estimates can still drift with occlusion, motion blur, or incorrect landmark association. Conservative constraints can leave residual length variation, and the estimated lengths are model units rather than verified physical measurements.
+
+### Measured Phase 3 results
+
+The seeded 33 ms synthetic sequence measures stationary noise, slow wrist motion, and fast wrist and finger gestures. Wrist and fingertip jitter are 3D RMS displacement about the mean on the stationary portion. Forearm length and elbow angle are stationary standard deviations. Lag is the whole-frame shift that minimizes slow-trajectory error against the known input motion. Enabled rows include the optional length constraints.
+
+| Mode | Wrist jitter mm | Fingertip jitter mm | Forearm SD mm | Elbow SD ° | Slow lag ms | Fast wrist / finger span retained | Filtering + bones p50/p95 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Raw | 9.56 | 2.51 | 7.27 | 2.15 | 0 | 100% / 100% | — |
+| Responsive | 5.57 | 1.66 | 1.66 | 1.30 | 33 | 95.9% / 95.0% | 1.175 / 1.921 |
+| Balanced | 4.07 | 1.29 | 1.10 | 0.92 | 33 | 93.5% / 91.9% | 1.165 / 1.911 |
+| Stable | 2.62 | 0.95 | 0.65 | 0.64 | 99 | 84.7% / 79.2% | 1.160 / 1.951 |
+
+The maximum measured hand-to-body wrist error was 0 mm in all synthetic runs. The regression tests verify first-observation recovery after joint and hand loss. Jitter reduction measures consistency. Fast span attenuation and the slow lag estimate are separate outcomes.
+
+On the stationary public photo fixture, 60 paired Quality detections after 10 warm-up results gave 8.26 → 6.17 mm left-wrist RMS jitter and 0.0858 → 0.0402 mm left index-tip local jitter with Balanced and bones off. Forearm length SD changed from 1.55 to 1.21 mm and elbow angle SD from 0.166° to 0.141°. The maximum hand-to-body wrist error was 0 mm. These values summarize repeated real detections of a still image.
+
+| Genuine inference run | Processed FPS | Filter p50/p95 ms | Notes |
+|---|---:|---:|---|
+| DirectShow webcam, Performance + Balanced | 16.2 | 0.417 / 0.607 | 16.6 delivered FPS, 2 dropped |
+| Media Foundation webcam, same settings | 13.1 | 0.880 / 1.388 | 30.1 delivered FPS, 78 dropped |
+| Stationary both-hand file, Performance + Balanced | 10.3 | 1.068 / 2.591 | Hands sampled every third result |
+| Stationary both-hand file, Balanced capture + Balanced smoothing | 9.5 | 1.451 / 2.715 | Hands sampled every second result |
+| Stationary both-hand file, Quality + Off | 6.6 | 0 / 0 | Both wrists anchored on 60/60 measured results |
+| Stationary both-hand file, Quality + Balanced | 6.6 | 2.129 / 3.252 | Both wrists anchored on 60/60 measured results |
+| [Moving jumping-jacks clip](https://commons.wikimedia.org/wiki/File:Jumping_Jacks-GcfADxQr0kI.webm), Performance + Balanced, bones on | 12.8 | 0.889 / 1.357 | 90 body results, 720 segment corrections, bone pass 0.116 / 0.175 ms |
+
+The two webcam trials used identical capture and inference settings, with 15 warm-up and 60 measured results each. The hands were out of view. DirectShow and Media Foundation had different delivery rates and inference times in these samples, so the measured FPS is specific to each run. In the matched Quality file trials, body and hand inference dominated at about 52 and 66 ms median with Balanced smoothing. The static-grid cache brought isolated fixed-view rasterization from 3.120 / 3.441 ms to 2.032 / 2.235 ms p50/p95 with pixel-identical raw output. The moving clip validates body motion. The stationary two-hand fixture and synthetic finger gesture cover hand alignment and finger filtering separately.
+
+The seven-result native window smoke test exercised **S/P/G/K**, inspection, and Escape. Display submission and event processing measured 4.40 / 21.76 ms p50/p95 in that short interactive sample.
+
 ## Operating Modes
 
 1. **Preview Mode**

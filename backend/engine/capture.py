@@ -17,6 +17,7 @@ class CaptureFrame:
     t_ms: int
     bgr: NDArray[np.uint8]
     captured_at: float | None = None
+    acquisition_ms: float | None = None
 
 
 class LatestFrames(Iterator[CaptureFrame]):
@@ -73,7 +74,9 @@ def _read_frames(camera: cv2.VideoCapture, live: bool) -> Iterator[CaptureFrame]
     seq = 0
     missed_reads = 0
     while True:
+        read_start = perf_counter()
         ok, frame = camera.read()
+        delivered = perf_counter()
         if not ok:
             if live:
                 missed_reads += 1
@@ -98,7 +101,7 @@ def _read_frames(camera: cv2.VideoCapture, live: bool) -> Iterator[CaptureFrame]
                 timestamp = previous_ms + max(1, round(seq * interval) - round((seq - 1) * interval))
             else:
                 raise RuntimeError("Video has neither usable frame timestamps nor a usable FPS.")
-        yield CaptureFrame(seq, timestamp, frame, perf_counter() if live else None)
+        yield CaptureFrame(seq, timestamp, frame, delivered if live else None, (delivered - read_start) * 1000)
         previous_ms = timestamp
         seq += 1
 

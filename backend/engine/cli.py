@@ -15,12 +15,14 @@ from .metrics import RunMetrics
 from .overlay import Overlay, draw_overlay, fit_viewport
 from .presets import DEFAULT_HAND_MODEL, PRESETS, pose_model_path
 from .skeleton import reconstruct
+from .stabilization import SMOOTHING_MODES, Stabilizer
 from .tracking import require_model, track_frames
 from .viewer import SkeletonViewer
 
 WINDOW = "MotionForge AI | Tracking"
 KEY_HINT = "L dots  H hands  B body  I IDs  C confidence  M mirror  F fullscreen  1/2/3 preset  R reset  Q/Esc quit"
 VIEW_HINT = "3D: drag orbit, right drag pan, scroll or +/- zoom, click inspect, 4/5/6/7 view, 0 reset camera, V hands, N calibrate"
+SMOOTHING_HINT = "S smoothing on/off  P next smoothing preset  G raw/filtered/overlay  K bone stabilization"
 CAMERA_BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
 
 
@@ -62,6 +64,14 @@ def _parse_args():
     parser.add_argument("--reconstruct", action="store_true", help="Build canonical skeletons and report their latency")
     parser.add_argument("--view-3d", action="store_true", help="Render synchronized 3D and camera panels, offscreen with --headless")
     parser.add_argument("--calibrate", action="store_true", help="Measure the first reliable neutral standing pose")
+    smoothing = parser.add_mutually_exclusive_group()
+    smoothing.add_argument("--smoothing", type=str.lower, choices=SMOOTHING_MODES, help="3D smoothing preset (default: balanced)")
+    smoothing.add_argument("--no-smoothing", dest="smoothing", action="store_const", const="off")
+    parser.add_argument("--bones", action=argparse.BooleanOptionalAction, default=False, help="Enable conservative length stabilization")
+    parser.add_argument("--skeleton-view", choices=("filtered", "raw", "overlay"), default="filtered")
+    for group in ("body", "finger"):
+        for parameter in ("min-cutoff", "beta", "derivative-cutoff"):
+            parser.add_argument(f"--{group}-{parameter}", type=float, help=f"Override the {group} {parameter} for enabled presets")
     parser.add_argument("--frames", type=int, help="Stop after this many measured results")
     parser.add_argument("--warmup-frames", type=int, default=0, help="Exclude these initial results from benchmark metrics")
     args = parser.parse_args()
@@ -75,6 +85,20 @@ def _parse_args():
         parser.error("--fullscreen and --mirror apply to the diagnostic window")
     if args.video is not None and args.camera_backend is not None:
         parser.error("--camera-backend requires a webcam source")
+    overrides = []
+    for group in ("body", "finger"):
+        values = {}
+        for parameter in ("min_cutoff", "beta", "derivative_cutoff"):
+            value = getattr(args, f"{group}_{parameter}")
+            if value is None:
+                continue
+            if not math.isfinite(value) or value < 0 or (parameter != "beta" and value == 0):
+                parser.error(f"invalid --{group}-{parameter.replace('_', '-')}")
+            values[parameter] = value
+        overrides.append(values)
+    args.reconstruct = args.reconstruct or args.bones or args.smoothing is not None or any(overrides)
+    args.stabilizer = Stabilizer(args.smoothing or "balanced", bones=args.bones,
+                                 body_overrides=overrides[0], finger_overrides=overrides[1])
     return args
 
 
@@ -103,9 +127,9 @@ def _calibration_result(skeleton):
     try:
         result = calibrate(skeleton)
     except ValueError as exc:
-        return False, str(exc)
+        return None, str(exc)
     print("Estimated neutral calibration " + json.dumps(asdict(result)), flush=True)
-    return True, "Neutral calibration captured"
+    return result, "Neutral calibration captured"
 
 
 def _run_session(args, frames, model, name, style, hands, budget):
@@ -115,9 +139,16 @@ def _run_session(args, frames, model, name, style, hands, budget):
     warmup = args.warmup_frames
     hand_every = args.hand_every or preset.hand_every
     viewer = args.viewer
+    stabilizer = getattr(args, "stabilizer", None)
+    previous_smoothing = "balanced"
+    if stabilizer is not None:
+        stabilizer.reset()
+        if stabilizer.preset != "off":
+            previous_smoothing = stabilizer.preset
     reconstruct_enabled = bool(viewer or args.reconstruct or args.calibrate)
-    calibration_pending = args.calibrate
-    calibration_notice = ""
+    reference = stabilizer.calibration if stabilizer is not None else None
+    calibration_pending = args.calibrate and reference is None
+    calibration_notice = "Neutral calibration captured" if reference is not None else ""
     last_seq = last_ms = -1
     try:
         with closing(track_frames(
@@ -142,10 +173,13 @@ def _run_session(args, frames, model, name, style, hands, budget):
                         style.frame_size = resolution
                 skeleton = reconstruct(pose, args.landmark_confidence) if reconstruct_enabled else None
                 if calibration_pending and skeleton is not None:
-                    accepted, calibration_notice = _calibration_result(skeleton)
-                    calibration_pending = not accepted
+                    reference, calibration_notice = _calibration_result(skeleton)
+                    calibration_pending = reference is None
+                    if reference is not None and stabilizer is not None:
+                        stabilizer.calibration = reference
+                motion = stabilizer.apply(skeleton) if stabilizer is not None and skeleton is not None else None
 
-                render_ms = None
+                render_ms = overlay_ms = raster_ms = display_ms = None
                 if not args.headless or viewer is not None:
                     render_started = perf_counter()
                     hand_count = int(pose.left_hand is not None) + int(pose.right_hand is not None)
@@ -161,24 +195,31 @@ def _run_session(args, frames, model, name, style, hands, budget):
                     if viewer is None and calibration_notice:
                         rows.append(calibration_notice)
                     image = draw_overlay(frame.bgr, pose, style, args.landmark_confidence, rows)
+                    overlay_ms = (perf_counter() - render_started) * 1000
                     if not args.headless:
                         _, _, reported_w, reported_h = cv2.getWindowImageRect(WINDOW)
                         if min(reported_w, reported_h) > 0:
                             window_width, window_height = reported_w, reported_h
                     if viewer is not None and skeleton is not None:
-                        image = viewer.render(image, skeleton, style, window_width, window_height, calibration_notice)
+                        raster_started = perf_counter()
+                        image = viewer.render(image, skeleton, style, window_width, window_height, calibration_notice, motion=motion)
+                        raster_ms = (perf_counter() - raster_started) * 1000
                     else:
                         image = fit_viewport(image, window_width, window_height)
                     render_ms = (perf_counter() - render_started) * 1000
+                if not args.headless:
+                    display_started = perf_counter()
+                    cv2.imshow(WINDOW, image)
+                    key = cv2.waitKey(1) & 0xFF
+                    display_ms = (perf_counter() - display_started) * 1000
                 if index >= warmup:
-                    stats.add(frame, pose, skeleton, render_ms)
+                    stats.add(frame, pose, skeleton, render_ms, motion=motion, overlay_ms=overlay_ms,
+                              raster_ms=raster_ms, display_ms=display_ms)
                     if budget is not None and stats.count >= budget:
                         return "q", stats.count
 
                 if args.headless:
                     continue
-                cv2.imshow(WINDOW, image)
-                key = cv2.waitKey(1) & 0xFF
                 if key == 27 or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                     return "q", stats.count
                 char = chr(key).lower()
@@ -189,7 +230,26 @@ def _run_session(args, frames, model, name, style, hands, budget):
                 elif char == "f":
                     _fullscreen(style, not style.fullscreen)
                 elif char == "n" and skeleton is not None:
-                    _, calibration_notice = _calibration_result(skeleton)
+                    reference, calibration_notice = _calibration_result(skeleton)
+                    if reference is not None and stabilizer is not None:
+                        stabilizer.calibration = reference
+                elif char in "spk" and stabilizer is not None and reconstruct_enabled:
+                    if char == "s":
+                        if stabilizer.preset == "off":
+                            stabilizer.set_preset(previous_smoothing)
+                        else:
+                            previous_smoothing = stabilizer.preset
+                            stabilizer.set_preset("off")
+                    elif char == "p":
+                        stabilizer.set_preset(SMOOTHING_MODES[(SMOOTHING_MODES.index(stabilizer.preset) + 1) % len(SMOOTHING_MODES)])
+                        if stabilizer.preset != "off":
+                            previous_smoothing = stabilizer.preset
+                    else:
+                        stabilizer.bones = not stabilizer.bones
+                    print(f"Smoothing {stabilizer.preset} | bones {'on' if stabilizer.bones else 'off'}", flush=True)
+                elif char == "g" and viewer is not None:
+                    modes = ("filtered", "raw", "overlay")
+                    viewer.visualization = modes[(modes.index(viewer.visualization) + 1) % len(modes)]
                 elif viewer is not None and char in "04567v+-=":
                     if char == "0":
                         viewer.reset()
@@ -211,6 +271,9 @@ def _run_session(args, frames, model, name, style, hands, budget):
             width, height = resolution
             report = {"resolution": f"{width}x{height}", "preset": name, "model": model.stem,
                       "hands": hands, "hand_every": hand_every if hands else None, **stats.summary()}
+            if reconstruct_enabled and stabilizer is not None:
+                report.update(smoothing=stabilizer.preset, bone_stabilization=stabilizer.bones,
+                              skeleton_view=viewer.visualization if viewer is not None else None)
             print("Summary " + json.dumps(report), flush=True)
     return "q", stats.count
 
@@ -218,6 +281,8 @@ def _run_session(args, frames, model, name, style, hands, budget):
 def main() -> int:
     args = _parse_args()
     args.viewer = SkeletonViewer() if args.view_3d else None
+    if args.viewer is not None:
+        args.viewer.visualization = args.skeleton_view
     name, hands = args.preset, args.hands
     style = Overlay(dots=not args.hide_landmarks, mirrored=args.mirror, dot_size=args.landmark_size)
     use_requested_size = True
@@ -239,6 +304,7 @@ def main() -> int:
                 if args.viewer is not None:
                     cv2.setMouseCallback(WINDOW, args.viewer.mouse)
                     print(VIEW_HINT, flush=True)
+                    print(SMOOTHING_HINT, flush=True)
                 if args.fullscreen:
                     _fullscreen(style, True)
             while True:

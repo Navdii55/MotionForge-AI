@@ -8,7 +8,7 @@ Each phase requires tests, a concise change summary, actual results and user app
 | 1 | Python capture and MediaPipe body tracking | Webcam and video work, 33 landmarks, no-person handling, camera release tests |
 | 1.1 | Enhance the standalone CPU diagnostic with confidence-aware body overlays, two-hand tracking, tracking presets and latest-frame acquisition | Genuine webcam and hand inference, measured body-only and combined throughput, synchronized frame IDs, and clean resource release |
 | 2 | Canonical body and wrist-aligned hand skeletons, geometric angles, neutral reference, local 3D diagnostic | Axis/handedness and scale tests, synchronized orbit viewer, sparse/reordered ID checks, real body-only and combined benchmarks |
-| 3 | Confidence, One Euro filter, rotations | Synthetic rotation tests, measured jitter improvement and delay reported |
+| 3 | One Euro smoothing, optional bone-length stabilization, and raw/filtered diagnostic | Reset, anatomical wrist-anchor, and preset tests, with measured jitter, lag, and stage timing |
 | 4 | FastAPI, worker, MJPEG, WebSocket | API contract tests, bounded queues, disconnect and shutdown recovery |
 | 5 | Connect approved frontend | Live uses backend only, Preview independent, errors and mode switching tested |
 | 6 | Avatar retargeting | One licensed rig, calibration, arms/squats/kicks replay, no obvious inversion |

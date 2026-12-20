@@ -3,7 +3,7 @@ from math import dist
 
 from .geometry import Basis
 from .pose import XYZ
-from .skeleton import FINGERS, HandSkeleton, SkeletonFrame
+from .skeleton import FINGERS, HAND_EDGES, LIMB_EDGES, HandSkeleton, SkeletonFrame
 
 
 @dataclass(frozen=True, slots=True)
@@ -11,6 +11,7 @@ class HandProportions:
     palm_width_m: float
     palm_length_m: float
     finger_lengths_m: dict[str, float]
+    segments_m: tuple[tuple[int, int, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +26,7 @@ class NeutralCalibration:
     torso_reference: Basis
     left_hand: HandProportions | None
     right_hand: HandProportions | None
+    limb_segments_m: tuple[tuple[int, int, float], ...] = ()
 
 
 def _chain_length(points: dict[int, XYZ], chain: tuple[int, ...]) -> float:
@@ -43,7 +45,9 @@ def _hand_proportions(hand: HandSkeleton | None) -> HandProportions | None:
     for name, chain in FINGERS.items():
         if all(id_ in points for id_ in chain[1:]) and (finger := _chain_length(points, chain[1:])) > 0:
             fingers[name] = finger
-    return HandProportions(width, length, fingers)
+    segments = tuple((a, b, length) for a, b in HAND_EDGES if a != 0 and a in points and b in points
+                     and (length := dist(points[a], points[b])) > 1e-8)
+    return HandProportions(width, length, fingers, segments)
 
 
 def calibrate(frame: SkeletonFrame) -> NeutralCalibration:
@@ -73,4 +77,5 @@ def calibrate(frame: SkeletonFrame) -> NeutralCalibration:
     if min(shoulder_width, hip_width, torso_length, *arms, *legs) <= 1e-8:
         raise ValueError("Calibration requires measurable limb and torso spans.")
     return NeutralCalibration(frame.seq, frame.t_ms, shoulder_width, hip_width, torso_length, arms, legs, torso,
-                              _hand_proportions(frame.left_hand), _hand_proportions(frame.right_hand))
+                              _hand_proportions(frame.left_hand), _hand_proportions(frame.right_hand),
+                              tuple((a, b, dist(joints[a], joints[b])) for a, b in LIMB_EDGES))

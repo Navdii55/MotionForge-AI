@@ -17,6 +17,7 @@ BODY_PARENTS: dict[int, JointID] = {
     23: "hips", 24: "hips", 25: 23, 26: 24, 27: 25, 28: 26, 29: 27, 30: 28, 31: 29, 32: 30,
 }
 BODY_EDGES = (("hips", "shoulders"), *((parent, joint) for joint, parent in BODY_PARENTS.items()))
+LIMB_EDGES = ((11, 13), (13, 15), (12, 14), (14, 16), (23, 25), (25, 27), (24, 26), (26, 28))
 FINGERS = {"thumb": (0, 1, 2, 3, 4), "index": (0, 5, 6, 7, 8), "middle": (0, 9, 10, 11, 12),
            "ring": (0, 13, 14, 15, 16), "little": (0, 17, 18, 19, 20)}
 HAND_EDGES = tuple((a, b) for chain in FINGERS.values() for a, b in zip(chain, chain[1:]))
@@ -201,6 +202,18 @@ def _orientations(points, hips: XYZ | None, shoulders: XYZ | None) -> dict[str, 
     return result
 
 
+def body_geometry(points: dict[int, XYZ | None]):
+    hips, shoulders = _center(points, 23, 24), _center(points, 11, 12)
+    return (hips, shoulders, _bones({**points, "hips": hips, "shoulders": shoulders}, BODY_EDGES),
+            _angles(points, BODY_ANGLES), _orientations(points, hips, shoulders))
+
+
+def hand_geometry(local: dict[int, XYZ | None], unified: dict[int, XYZ | None]):
+    index, middle, little = local.get(5), local.get(9), local.get(17)
+    palm = basis(sub(index, little), middle, .018) if index is not None and middle is not None and little is not None else None
+    return _bones(unified, HAND_EDGES), _angles(local, HAND_ANGLES), palm
+
+
 def _hand(raw: HandPose | None, side: Side, frame: PoseFrame, body) -> HandSkeleton | None:
     if raw is None or raw.seq != frame.seq or raw.t_ms != frame.t_ms:
         return None
@@ -226,10 +239,9 @@ def _hand(raw: HandPose | None, side: Side, frame: PoseFrame, body) -> HandSkele
                for id_, offset in local.items()}
     joints = tuple(Joint(id_, finite(positions[id_].image) if id_ in positions else None,
                          world.get(id_), unified.get(id_), wrist_relative=local.get(id_)) for id_ in range(21))
-    index, middle, little = local.get(5), local.get(9), local.get(17)
-    palm = basis(sub(index, little), middle, .018) if index is not None and middle is not None and little is not None else None
-    return HandSkeleton(side, frame.seq, frame.t_ms, wrist_id, joints, _bones(unified, HAND_EDGES),
-                        _angles(local, HAND_ANGLES), palm, scale, scale_method, raw.handedness, _score(raw.handedness_score))
+    bones, angles, palm = hand_geometry(local, unified)
+    return HandSkeleton(side, frame.seq, frame.t_ms, wrist_id, joints, bones, angles, palm, scale,
+                        scale_method, raw.handedness, _score(raw.handedness_score))
 
 
 def reconstruct(frame: PoseFrame, threshold: float = .5) -> SkeletonFrame:
@@ -241,7 +253,7 @@ def reconstruct(frame: PoseFrame, threshold: float = .5) -> SkeletonFrame:
     origin = _center(reliable, 23, 24)
     points = {id_: canonical_delta(point, origin) if point is not None and origin is not None else None
               for id_, point in reliable.items()}
-    hips, shoulders = _center(points, 23, 24), _center(points, 11, 12)
+    hips, shoulders, bones, angles, orientations = body_geometry(points)
     joints = []
     if frame.tracking != "no_person":
         for id_ in range(33):
@@ -250,9 +262,6 @@ def reconstruct(frame: PoseFrame, threshold: float = .5) -> SkeletonFrame:
                                 points.get(id_), _score(joint.visibility) if joint else None, _score(joint.presence) if joint else None))
     left = _hand(frame.left_hand, "left", frame, points)
     right = _hand(frame.right_hand, "right", frame, points)
-    orientations = _orientations(points, hips, shoulders)
     status = "low_confidence" if frame.tracking == "tracked" and "torso" not in orientations else frame.tracking
-    bones = _bones({**points, "hips": hips, "shoulders": shoulders}, BODY_EDGES)
-    angles = _angles(points, BODY_ANGLES)
     return SkeletonFrame(frame.seq, frame.t_ms, frame.source, status, tuple(joints), left, right,
                          origin, hips, shoulders, bones, angles, orientations, frame.metrics, (perf_counter() - started) * 1000)
