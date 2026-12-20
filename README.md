@@ -1,23 +1,23 @@
-# MotionForge AI — Studio Frontend
+# MotionForge AI
 
 **Your Movement. Digital Reality.**
 
-MotionForge AI is a markerless AI-powered motion capture and 3D character animation studio. This repository contains the interactive React + TypeScript + Three.js frontend application, complete with Preview demonstration sequences, an articulated 21-bone humanoid rig, a 33-landmark 3D skeleton inspector, timeline editor, analytics, local library persistence, and typed REST/WebSocket integration ready for the Python FastAPI + MediaPipe backend.
+MotionForge AI is a markerless motion capture and 3D character animation studio. The React, TypeScript, and Three.js frontend includes deterministic Preview sequences, an articulated 21-bone humanoid rig, a 33-landmark skeleton inspector, a timeline editor, analytics, and local library persistence. The Phase 0 Python backend provides the health endpoint for the frontend's REST integration.
 
 ## Tech Stack
 
 - **UI & State**: React 19, TypeScript, Vite, Tailwind CSS v4, Radix/Shadcn UI primitives, Zustand, Motion
 - **3D Graphics**: Three.js, React Three Fiber, Drei (`RoomEnvironment` studio IBL, `OrbitControls`, `GLTFLoader`)
 - **Analytics**: Recharts
-- **Planned Computer Vision Backend**: Python 3.12, FastAPI, OpenCV, MediaPipe, PyTorch, NumPy, SciPy, SQLite, WebSocket, Blender Python API
-
-> **Important Scope Note**: The Python AI inference engine is not bundled in this frontend repository. Preview mode runs deterministic articulated 3D demonstration animations locally without any backend or API keys. Live AI mode connects strictly to the Python FastAPI server (`VITE_API_URL`, default `http://127.0.0.1:8000`) and displays an honest disconnected state if the server is offline.
+- **Phase 0 backend** — Python 3.12, FastAPI, Uvicorn
 
 ## Quick Start
 
-```bash
+Use Node.js 22 and run these commands from the repository root in PowerShell.
+
+```powershell
 # Install dependencies
-npm install
+npm ci
 
 # Run development server (port 3000)
 npm run dev
@@ -27,13 +27,40 @@ npm run lint
 npm run build
 ```
 
-## Environment Configuration
+## Phase 0 backend on Windows PowerShell
 
-Copy `.env.example` to `.env` if you need to override the Python FastAPI backend endpoint:
+From the repository root, confirm that `python --version` reports Python 3.12.10. Run the following setup once.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
+Copy-Item .\backend\.env.example .\backend\.env
+```
+
+Start the API with these settings and stop it with `Ctrl+C`.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --env-file .\backend\.env
+```
+
+Check the endpoint in another PowerShell window. Run the tests from the repository root.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 5
+.\.venv\Scripts\python.exe -m pytest .\backend\tests
+```
+
+`GET /api/health` returns `status: "ok"`, the API version, and a capability map with every Live feature set to `false`. Uvicorn logs startup, HTTP access, and server errors to the console.
+
+### Environment configuration
+
+Copy the root `.env.example` to the root `.env` if you need to override `VITE_API_URL`.
 
 ```env
 VITE_API_URL="http://127.0.0.1:8000"
 ```
+
+`MOTIONFORGE_CORS_ORIGINS` in `backend/.env` accepts a comma-separated list of loopback HTTP origins. The defaults cover `localhost` and `127.0.0.1` on ports 3000 and 5173. Add the exact local frontend origin if Vite runs on another port. The server also starts with defaults when `--env-file` is omitted.
 
 ## Operating Modes
 
@@ -43,15 +70,21 @@ VITE_API_URL="http://127.0.0.1:8000"
    - Supports optional browser webcam preview only when explicitly enabled by the user (does not claim AI tracking).
    - Persists Preview recordings and export history locally in IndexedDB.
 2. **Live AI Mode**
-   - Polls `GET /api/health` and `GET /api/devices`.
-   - Starts/stops Python-owned camera capture (`POST /api/capture/start`, `POST /api/capture/stop`), streams MJPEG frames (`GET /api/capture/{id}/preview`), and receives canonical `RH_Y_UP_HIP_RELATIVE` pose packets over `WebSocket /ws/pose`.
-   - Discards stale/out-of-order WebSocket packets (`seq <= lastSeq || t_ms < lastTimestampMs`) and never falls back to fake AI data.
+   - Shows the connection status of the Python API. The existing device lookup receives HTTP 404 in Phase 0 and falls back to an empty device list.
+   - Camera capture, pose inference, MJPEG, WebSocket streaming, recordings, and server-side exports are future backend work.
 
 ## Current Limitations & Future Backend Features
 
 - **BVH, GLB, and FBX Exports**: Disabled in the UI until the Python backend `/api/exports` and optional Blender exporter pipeline are connected. Valid **JSON** and **CSV** exports work natively in the browser.
-- **Video File Processing (`Import Video`)**: Queues multipart uploads to `POST /api/video/process` when the Python backend is connected; disabled/notified in Preview mode.
+- **Live controls** can become enabled when the health check succeeds because some controls gate on backend connectivity. Attempts to use unavailable REST endpoints receive HTTP 404.
 - **Hand & Face Landmarkers**: Hand curl and face blendshape tracks are driven by demonstration fixtures in Preview mode and gated on backend capability flags in Live AI mode.
+
+## Architecture notes
+
+- The implementation plan places the API in Phase 4. The current Phase 0 brief brings forward the FastAPI shell and health check.
+- The technical requirements show the frontend under `frontend/` on port 5173. The existing Vite app occupies the repository root and starts on port 3000.
+- The frontend currently computes joint angles from Live packets and smooths recorded motion for playback. Core Live motion processing and analytics belong in Python as those services are implemented. Preview uses local motion fixtures and browser JSON/CSV exports.
+- The pose contract identifies landmarks by ID. The frontend validator accepts shorter arrays, while the Live adapter reads hips at array positions 23 and 24. Packet ordering and missing-joint behavior need to be aligned before integrating the stream.
 
 ## Project Documentation
 
