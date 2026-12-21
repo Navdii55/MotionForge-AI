@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Request
 
 from ..core.local_access import require_local
 from ..schemas.tracking import CaptureStart, SessionRequest, TrackingConfig
-from ..services.tracking_worker import TrackingWorker
+from ..services.tracking_worker import TrackingError, TrackingWorker
 
 
 async def local(request: Request) -> None:
@@ -25,8 +25,8 @@ async def cameras(request: Request):
 
 
 @router.post("/tracking/start", status_code=202)
-async def start(request: Request, config: TrackingConfig | None = None):
-    return worker(request).start(config if config is not None else TrackingConfig())
+async def start(request: Request, config: TrackingConfig | None = None, session_id: UUID | None = None):
+    return worker(request).start(config if config is not None else TrackingConfig(), session_id)
 
 
 @router.post("/tracking/stop", status_code=202)
@@ -40,8 +40,8 @@ async def status(request: Request):
 
 
 @router.patch("/tracking/config")
-async def config(request: Request, settings: TrackingConfig):
-    return worker(request).patch(settings)
+async def config(request: Request, settings: TrackingConfig, session_id: UUID | None = None):
+    return worker(request).patch(settings, session_id)
 
 
 @router.post("/tracking/calibrate")
@@ -55,8 +55,11 @@ async def reset(request: Request, command: SessionRequest | None = None):
 
 
 @router.get("/tracking/metrics")
-async def metrics(request: Request):
-    return worker(request).status()["metrics"]
+async def metrics(request: Request, session_id: UUID | None = None):
+    snapshot = worker(request).status()
+    if session_id is not None and snapshot["session_id"] != str(session_id):
+        raise TrackingError(404, "SESSION_NOT_FOUND", "Tracking session was not found.")
+    return snapshot["metrics"]
 
 
 def _legacy_state(state: str) -> str:

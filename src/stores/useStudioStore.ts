@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
-import type { CaptureDevice, HealthResponse, SystemMetricsResponse, WsPoseMessage } from '@/src/types/api';
+import type { CaptureDevice, HealthResponse } from '@/src/types/api';
 import type { AvatarStyleId, CustomGlbAsset, RestPoseMode } from '@/src/types/avatar';
 import type { BoneName, MotionFrame, QuaternionTuple, Vec3Tuple } from '@/src/types/motion';
 import type { AppPage, BackendStatus, CameraPreset, StudioMode, TrackingState } from '@/src/types/studio';
-import { apiClient, BackendApiError } from '@/src/services/apiClient';
-import { poseSocket } from '@/src/services/poseSocket';
+import type { Connection, LivePose, Metrics, Namespace, PoseView, RuntimePatch, TrackingConfig, TrackingStatus } from '@/src/types/tracking';
+import { apiClient } from '@/src/services/apiClient';
+import { cancelLiveChecks, liveCaptureActions } from '@/src/services/liveCapture';
+import { canStartTracking } from '@/src/services/trackingValidation';
 import { usePlaybackStore } from '@/src/stores/usePlaybackStore';
-import { computeJointAngles } from '@/src/utils/kinematics';
-import { hipMidpoint } from '@/src/utils/landmarks';
 
 export interface CalibrationOffset {
   rootOffset: Vec3Tuple;
@@ -41,7 +41,9 @@ export interface StudioState {
   showFloorGrid: boolean;
   showAxes: boolean;
   showJointLabels: boolean;
-  poseFilterView: 'filtered' | 'raw';
+  poseFilterView: PoseView;
+  liveNamespace: Namespace;
+  showLiveHands: boolean;
   wireframe: boolean;
   mirrorDisplay: boolean;
   trackingQuality: 'lite' | 'balanced' | 'high';
@@ -73,8 +75,15 @@ export interface StudioState {
   liveRecordingId: string | null;
   liveRecordingStartMs: number | null;
   liveTrackingState: TrackingState;
-  liveLatestFrame: MotionFrame | null;
-  liveMetrics: SystemMetricsResponse | null;
+  liveHealth: HealthResponse | null;
+  liveSnapshot: TrackingStatus | null;
+  liveConfig: TrackingConfig;
+  liveSample: LivePose | null;
+  liveMetrics: Metrics | null;
+  liveHistory: Metrics[];
+  liveBusy: string | null;
+  liveConnection: Connection;
+  liveRaw: boolean;
   liveError: string | null;
 
   // Preview recording state (captures selected interval only)
@@ -109,6 +118,8 @@ export interface StudioState {
       | 'wireframe'
       | 'mirrorDisplay'
       | 'trackingQuality'
+      | 'liveNamespace'
+      | 'showLiveHands'
   >(
     key: K,
     value: StudioState[K]
@@ -133,8 +144,16 @@ export interface StudioState {
   setBrowserWebcamError: (err: string | null) => void;
 
   checkBackendHealth: () => Promise<boolean>;
-  startLiveCapture: (cameraId: string, width: number, height: number, fps: number) => Promise<void>;
-  stopLiveCapture: () => Promise<void>;
+  startLiveCapture: () => Promise<void>;
+  stopLiveCapture: () => Promise<boolean>;
+  pollLive: (signal: AbortSignal) => Promise<void>;
+  closeLiveTransport: () => void;
+  setLiveDefaults: (patch: Partial<TrackingConfig>) => void;
+  patchLive: (patch: RuntimePatch) => Promise<void>;
+  resetLive: () => Promise<void>;
+  calibrateLive: () => Promise<{ ok: boolean; message: string }>;
+  setLiveRaw: (raw: boolean) => void;
+  reconnectLive: () => void;
   calibrateSession: (referenceFrame?: MotionFrame | null) => Promise<{ ok: boolean; message: string }>;
   clearCalibration: () => void;
   startLiveRecording: () => Promise<void>;
@@ -155,7 +174,7 @@ export function hasLiveCapability(
 }
 
 export function canCaptureLive(state: StudioState): boolean {
-  return hasLiveCapability(state, 'webcam') && hasLiveCapability(state, 'pose_landmarker');
+  return state.backendStatus === 'connected' && canStartTracking(state.liveHealth, state.liveSnapshot);
 }
 
 export const useStudioStore = create<StudioState>((set, get) => ({
@@ -183,6 +202,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   showAxes: true,
   showJointLabels: false,
   poseFilterView: 'filtered',
+  liveNamespace: 'body',
+  showLiveHands: true,
   wireframe: false,
   mirrorDisplay: true,
   trackingQuality: 'balanced',
@@ -205,15 +226,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   browserWebcamEnabled: false,
   browserWebcamError: null,
 
-  liveSessionId: null,
-  liveCaptureActive: false,
+  ...liveCaptureActions(set, get),
   liveRecordingActive: false,
   liveRecordingId: null,
   liveRecordingStartMs: null,
-  liveTrackingState: 'idle',
-  liveLatestFrame: null,
-  liveMetrics: null,
-  liveError: null,
 
   previewRecordingActive: false,
   previewRecordingStartMs: null,
@@ -223,29 +239,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setMode: async (mode) => {
     const state = get();
-    if (mode === state.mode) return;
-
-    // Stop active live session before leaving Live AI mode
-    if (state.liveCaptureActive) {
-      await state.stopLiveCapture();
-    }
-
-    // Clear incompatible playback state across mode boundaries
+    if (mode === state.mode || state.liveBusy) return;
+    if (state.mode === 'live' && !(await state.stopLiveCapture())) return;
+    cancelLiveChecks();
     usePlaybackStore.getState().clearActiveRecording();
-    poseSocket.disconnect();
-
     set({
       mode,
+      poseFilterView: 'filtered',
       browserWebcamEnabled: false,
       browserWebcamError: null,
-      liveSessionId: null,
-      liveCaptureActive: false,
       liveRecordingActive: false,
       liveRecordingId: null,
       liveRecordingStartMs: null,
       liveTrackingState: 'idle',
-      liveLatestFrame: null,
-      liveMetrics: null,
+      liveSnapshot: null,
       liveError: null,
       previewRecordingActive: false,
       previewRecordingStartMs: null,
@@ -257,7 +264,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     if (mode === 'live') {
       usePlaybackStore.getState().setPlaying(false);
-      await get().checkBackendHealth();
+      // App-level polling outlives workspace navigation.
     }
   },
 
@@ -269,26 +276,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   triggerCameraReset: () => set({ cameraPreset: 'perspective', cameraResetNonce: get().cameraResetNonce + 1 }),
   setSelectedJointId: (selectedJointId) => set({ selectedJointId }),
 
-  setTrackingControl: (key, value) => {
-    set({ [key]: value } as Partial<StudioState>);
-    const state = get();
-    if (
-      state.mode === 'live' &&
-      hasLiveCapability(state, 'settings') &&
-      (key === 'motionSmoothing' ||
-        key === 'confidenceThreshold' ||
-        key === 'trackingQuality' ||
-        key === 'bodyTracking' ||
-        key === 'handTracking' ||
-        key === 'faceTracking')
-    ) {
-      void apiClient
-        .patchBackendSettings({ [key]: value })
-        .catch(() => {
-          // Backend may not support live hot-patching of every preference yet
-        });
-    }
-  },
+  setTrackingControl: (key, value) => set({ [key]: value } as Partial<StudioState>),
 
   setAvatarConfig: (key, value) => set({ [key]: value } as Partial<StudioState>),
   setCustomGlb: (customGlb) =>
@@ -305,170 +293,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setBrowserWebcamEnabled: (browserWebcamEnabled) => set({ browserWebcamEnabled }),
   setBrowserWebcamError: (browserWebcamError) => set({ browserWebcamError }),
 
-  checkBackendHealth: async () => {
-    set({ backendStatus: 'checking', backendError: null });
-    try {
-      const health = await apiClient.getHealth();
-      let devices: CaptureDevice[] = [];
-      if (health.capabilities.webcam) {
-        try {
-          devices = await apiClient.getDevices();
-        } catch {
-          devices = [];
-        }
-      }
-      set({
-        backendStatus: 'connected',
-        backendVersion: health.version,
-        backendCapabilities: health.capabilities,
-        backendError: null,
-        availableDevices: devices,
-      });
-      return true;
-    } catch (err) {
-      const msg =
-        err instanceof BackendApiError
-          ? err.message
-          : 'Python FastAPI backend is offline or unreachable at configured URL.';
-      set({
-        backendStatus: 'disconnected',
-        backendVersion: null,
-        backendCapabilities: null,
-        backendError: msg,
-        availableDevices: [],
-        liveCaptureActive: false,
-        liveRecordingActive: false,
-        liveSessionId: null,
-        liveLatestFrame: null,
-        liveMetrics: null,
-      });
-      return false;
-    }
-  },
 
-  startLiveCapture: async (cameraId, width, height, fps) => {
-    const state = get();
-    if (state.mode !== 'live' || !canCaptureLive(state)) {
-      set({ liveError: 'Live capture requires an API with camera and pose streaming support.' });
-      return;
-    }
-    set({ liveTrackingState: 'starting', liveError: null, liveLatestFrame: null, liveMetrics: null });
-    try {
-      const res = await apiClient.startCapture({
-        camera_id: cameraId,
-        width,
-        height,
-        target_fps: fps,
-      });
-      set({
-        liveSessionId: res.session_id,
-        liveCaptureActive: true,
-        liveTrackingState: 'starting',
-      });
-
-      poseSocket.connect(apiClient.getBaseUrl(), res.session_id, {
-        onPose: (pkt: WsPoseMessage) => {
-          if (pkt.tracking === 'no_person' || pkt.tracking === 'stale') {
-            set({
-              liveLatestFrame: null,
-              liveTrackingState: pkt.tracking,
-            });
-            return;
-          }
-
-          const angles = computeJointAngles(pkt.landmarks);
-          const confVals = pkt.landmarks.filter((l) => l.valid).map((l) => l.confidence);
-          const confAvg =
-            confVals.length > 0 ? confVals.reduce((a, b) => a + b, 0) / confVals.length : 0;
-
-          const rootPos: Vec3Tuple = hipMidpoint(pkt.landmarks) ?? [0, 0, 0];
-
-          const frame: MotionFrame = {
-            seq: pkt.seq,
-            t_ms: pkt.t_ms,
-            source: 'live',
-            tracking: pkt.tracking,
-            coordinate_system: 'RH_Y_UP_HIP_RELATIVE',
-            root_position: rootPos,
-            landmarks: pkt.landmarks,
-            rotations: pkt.rotations as MotionFrame['rotations'],
-            joint_angles_deg: angles,
-            metrics: {
-              inference_ms: pkt.metrics.inference_ms,
-              confidence_avg: Math.round(confAvg * 1000) / 1000,
-            },
-          };
-
-          set({
-            liveLatestFrame: frame,
-            liveTrackingState: pkt.tracking,
-            liveError: null,
-          });
-        },
-        onStatus: (wsState, message) => {
-          const shouldClearPose =
-            wsState === 'stale' || wsState === 'stopped' || wsState === 'error' || wsState === 'no_person';
-          set((prev) => ({
-            liveTrackingState: wsState as TrackingState,
-            liveLatestFrame: shouldClearPose ? null : prev.liveLatestFrame,
-            liveMetrics: wsState === 'stopped' || wsState === 'error' ? null : prev.liveMetrics,
-            liveError: wsState === 'error' ? message ?? 'Stream error' : prev.liveError,
-          }));
-        },
-        onError: (_code, message) => {
-          set({
-            liveTrackingState: 'error',
-            liveLatestFrame: null,
-            liveMetrics: null,
-            liveError: message,
-          });
-        },
-        onClose: () => {
-          set({
-            liveCaptureActive: false,
-            liveRecordingActive: false,
-            liveRecordingId: null,
-            liveRecordingStartMs: null,
-            liveSessionId: null,
-            liveLatestFrame: null,
-            liveMetrics: null,
-            liveTrackingState: 'stopped',
-          });
-        },
-      });
-    } catch (err) {
-      set({
-        liveCaptureActive: false,
-        liveSessionId: null,
-        liveLatestFrame: null,
-        liveMetrics: null,
-        liveTrackingState: 'error',
-        liveError: err instanceof Error ? err.message : 'Failed to start capture session',
-      });
-    }
-  },
-
-  stopLiveCapture: async () => {
-    const sessionId = get().liveSessionId;
-    poseSocket.disconnect();
-    if (sessionId) {
-      try {
-        await apiClient.stopCapture(sessionId);
-      } catch {
-        // Ignore stop errors if backend already went down
-      }
-    }
-    set({
-      liveCaptureActive: false,
-      liveRecordingActive: false,
-      liveRecordingId: null,
-      liveRecordingStartMs: null,
-      liveSessionId: null,
-      liveLatestFrame: null,
-      liveMetrics: null,
-      liveTrackingState: 'stopped',
-    });
-  },
 
   calibrateSession: async (referenceFrame) => {
     const state = get();
@@ -496,28 +321,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return { ok: true, message: 'Calibrated neutral root & pelvis orientation from current frame.' };
     }
 
-    if (!hasLiveCapability(state, 'calibration')) {
-      return { ok: false, message: 'Live calibration is unavailable.' };
-    }
-    if (!liveCaptureActive || !liveSessionId) {
-      return { ok: false, message: 'Start an active Live AI capture session before calibrating.' };
-    }
-    try {
-      const res = await apiClient.calibrateCapture(liveSessionId);
-      set({ isCalibrated: res.calibrated, calibratedAt: res.timestamp });
-      return {
-        ok: res.calibrated,
-        message: res.message ?? `Calibrated (${res.visible_joints} visible joints).`,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        message: err instanceof Error ? err.message : 'Calibration failed',
-      };
-    }
+    return state.calibrateLive();
   },
 
-  clearCalibration: () => set({ isCalibrated: false, calibratedAt: null, calibrationOffset: null }),
+  clearCalibration: () => {
+    if (get().mode === 'live') void get().resetLive();
+    else set({ isCalibrated: false, calibratedAt: null, calibrationOffset: null });
+  },
 
   startLiveRecording: async () => {
     const state = get();
@@ -599,16 +409,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       previewCapturedFrames: [],
     }),
 
-  resetSessionState: () =>
+  resetSessionState: () => {
+    if (get().mode === 'live') {
+      void get().resetLive();
+      return;
+    }
     set({
-      isCalibrated: false,
-      calibratedAt: null,
-      calibrationOffset: null,
-      liveLatestFrame: null,
-      liveMetrics: null,
-      liveError: null,
-      previewRecordingActive: false,
-      previewRecordingStartMs: null,
-      previewCapturedFrames: [],
-    }),
+      isCalibrated: false, calibratedAt: null, calibrationOffset: null,
+      previewRecordingActive: false, previewRecordingStartMs: null, previewCapturedFrames: [],
+    });
+  },
 }));

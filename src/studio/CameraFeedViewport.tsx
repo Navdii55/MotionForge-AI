@@ -55,7 +55,18 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
   const startLiveCapture = useStudioStore((s) => s.startLiveCapture);
   const stopLiveCapture = useStudioStore((s) => s.stopLiveCapture);
 
-  const cameraSource = useSettingsStore((s) => s.cameraSource);
+  const cfg = useStudioStore((s) => s.liveConfig);
+  const snapshot = useStudioStore((s) => s.liveSnapshot);
+  const liveHealth = useStudioStore((s) => s.liveHealth);
+  const busy = useStudioStore((s) => s.liveBusy);
+  const connection = useStudioStore((s) => s.liveConnection);
+  const reconnect = useStudioStore((s) => s.reconnectLive);
+  const setDefaults = useStudioStore((s) => s.setLiveDefaults);
+  const patch = useStudioStore((s) => s.patchLive);
+  const livePreview = (liveSessionId && snapshot?.configuration?.preview) || cfg.preview;
+  const overlay = mode === 'preview' ? showSkeleton : livePreview.body_overlay;
+  const mirrored = mode === 'preview' ? mirrorDisplay : livePreview.mirror;
+  const camera = liveSessionId ? snapshot?.camera : null;
   const resolution = useSettingsStore((s) => s.resolution);
   const targetFps = useSettingsStore((s) => s.targetFps);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
@@ -68,11 +79,28 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
   const [mjpegError, setMjpegError] = useState(false);
-
+  const [loaded, setLoaded] = useState(false);
+  const previewActive = mode === 'live' && backendStatus === 'connected' && !!liveSessionId && liveCaptureActive &&
+    snapshot?.state === 'RUNNING';
   useEffect(() => {
     setMjpegError(false);
-  }, [liveSessionId]);
+    setLoaded(false);
+  }, [liveSessionId, previewActive]);
+  useEffect(() => {
+    const image = imageRef.current;
+    if (!image || !previewActive || !liveSessionId || mjpegError) return;
+    return apiClient.mountCapturePreview(image, liveSessionId);
+  }, [previewActive, liveSessionId, mjpegError]);
+  useEffect(() => {
+    if (!previewActive || loaded || mjpegError) return;
+    const id = window.setTimeout(() => {
+      if (imageRef.current?.naturalWidth) setLoaded(true);
+      else setMjpegError(true);
+    }, 7000);
+    return () => window.clearTimeout(id);
+  }, [previewActive, loaded, mjpegError]);
 
   // Manage optional browser webcam stream ONLY when explicitly enabled in Preview mode
   useEffect(() => {
@@ -203,13 +231,12 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
   }, [mode, frame, showSkeleton, showJoints, mirrorDisplay, confidenceThreshold, browserWebcamEnabled]);
 
   const isFullscreen = fullscreenTarget === 'camera';
-  const [resW, resH] = resolution.split('x').map(Number);
-
-  const handleStartLive = () => {
-    const matched = availableDevices.find((d) => d.id === cameraSource);
-    const devId = matched?.id ?? availableDevices[0]?.id ?? cameraSource ?? '0';
-    void startLiveCapture(devId, resW || 1280, resH || 720, targetFps);
-  };
+  const requested = cfg.width && cfg.height ? `${cfg.width}x${cfg.height}` : 'preset';
+  const displayedResolution = mode === 'preview' ? resolution : camera
+    ? camera.actual_width && camera.actual_height
+      ? `${camera.actual_width}×${camera.actual_height} actual`
+      : `${camera.requested_width}×${camera.requested_height} requested`
+    : requested === 'preset' ? 'Preset resolution' : requested;
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-lg border border-[var(--mf-border)] bg-[var(--mf-surface-elevated)]">
@@ -243,11 +270,11 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
               </SelectContent>
             </Select>
           ) : (
-            <Select value={cameraSource} onValueChange={(v) => updateSetting('cameraSource', v)}>
+            <Select value={String(cfg.camera_index)} onValueChange={(v) => setDefaults({ camera_index: Number(v) })}>
               <SelectTrigger
                 className="h-7 w-36 text-[11px]"
                 aria-label="Camera device"
-                disabled={!liveCaptureAvailable || liveCaptureActive}
+                disabled={!availableDevices.length || !!liveSessionId || !!busy}
               >
                 <SelectValue placeholder="Select camera" />
               </SelectTrigger>
@@ -259,43 +286,55 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
                     </SelectItem>
                   ))
                 ) : (
-                  <SelectItem value="default-0">Camera 0 (Backend)</SelectItem>
+                  <SelectItem value={String(cfg.camera_index)}>No configured devices</SelectItem>
                 )}
               </SelectContent>
             </Select>
           )}
 
           <Select
-            value={resolution}
-            onValueChange={(v) => updateSetting('resolution', v as typeof resolution)}
-            disabled={mode === 'live' && (!liveCaptureAvailable || liveCaptureActive)}
+            value={mode === 'preview' ? resolution : requested}
+            onValueChange={(v) => {
+              if (mode === 'preview') updateSetting('resolution', v as typeof resolution);
+              else {
+                const [w, h] = v.split('x').map(Number);
+                setDefaults({ width: w || null, height: h || null });
+              }
+            }}
+            disabled={mode === 'live' && (!!liveSessionId || !!busy)}
           >
             <SelectTrigger className="h-7 w-24 text-[11px]" aria-label="Resolution">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              {mode === 'live' && <SelectItem value="preset">Preset</SelectItem>}
+              {mode === 'live' && !['preset', '640x480', '960x540', '1280x720', '1920x1080'].includes(requested) &&
+                <SelectItem value={requested}>{requested}</SelectItem>}
               <SelectItem value="640x480">480p</SelectItem>
+              {mode === 'live' && <SelectItem value="960x540">540p</SelectItem>}
               <SelectItem value="1280x720">720p</SelectItem>
               <SelectItem value="1920x1080">1080p</SelectItem>
             </SelectContent>
           </Select>
 
-          <Tooltip content={showSkeleton ? 'Hide 2D skeleton overlay' : 'Show 2D skeleton overlay'}>
+          <Tooltip content={overlay ? 'Hide 2D skeleton overlay' : 'Show 2D skeleton overlay'}>
             <Button
               size="icon-sm"
-              variant={showSkeleton ? 'primary' : 'secondary'}
-              onClick={() => setTrackingControl('showSkeleton', !showSkeleton)}
+              variant={overlay ? 'primary' : 'secondary'}
+              disabled={mode === 'live' && !!busy}
+              onClick={() => mode === 'preview' ? setTrackingControl('showSkeleton', !overlay) : void patch({ preview: { body_overlay: !overlay } })}
               aria-label="Toggle skeleton overlay"
             >
               {showSkeleton ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
             </Button>
           </Tooltip>
 
-          <Tooltip content={mirrorDisplay ? 'Disable mirror view' : 'Enable mirror view'}>
+          <Tooltip content={mirrored ? 'Disable mirror view' : 'Enable mirror view'}>
             <Button
               size="icon-sm"
-              variant={mirrorDisplay ? 'primary' : 'secondary'}
-              onClick={() => setTrackingControl('mirrorDisplay', !mirrorDisplay)}
+              variant={mirrored ? 'primary' : 'secondary'}
+              disabled={mode === 'live' && !!busy}
+              onClick={() => mode === 'preview' ? setTrackingControl('mirrorDisplay', !mirrored) : void patch({ preview: { mirror: !mirrored } })}
               aria-label="Toggle mirror mode"
             >
               <FlipHorizontal2 className="h-3.5 w-3.5" />
@@ -389,15 +428,21 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
               </Button>
             </div>
           </div>
-        ) : liveCaptureActive && liveSessionId ? (
+        ) : liveSessionId ? (
           <>
-            {!mjpegError ? (
-              <img
-                src={apiClient.getCapturePreviewUrl(liveSessionId)}
-                alt="Live Python backend MJPEG stream"
-                onError={() => setMjpegError(true)}
-                className={`h-full w-full object-contain ${mirrorDisplay ? '-scale-x-100' : ''}`}
-              />
+            {!previewActive ? (
+              <p role="status" className="grid h-full place-content-center text-xs text-[#F5F4F0]">{busy ?? snapshot?.state ?? 'Waiting for camera'}</p>
+            ) : !mjpegError ? (
+              <>
+                <img ref={imageRef}
+                  alt="Live Python backend MJPEG stream"
+                  crossOrigin="anonymous" referrerPolicy="origin"
+                  onLoad={() => setLoaded(true)}
+                  onError={() => setMjpegError(true)}
+                  className="h-full w-full object-contain"
+                />
+                {!loaded && <p role="status" className="pointer-events-none absolute inset-x-0 top-1/2 text-center text-xs text-[#F5F4F0]">Loading camera preview…</p>}
+              </>
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
                 <p className="text-xs font-medium text-[#F5F4F0]">MJPEG Preview Stream Unavailable</p>
@@ -419,15 +464,16 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
                       : 'text-[#FF642E]'
                 }`}
               >
-                {liveTrackingState.replace('_', ' ')}
+                {liveTrackingState.replace('_', ' ')} · {connection}
               </span>
               <span className="text-[#7E7C76]">·</span>
               <span className="font-mono-tabular">
-                {liveMetrics ? `${liveMetrics.inference_fps.toFixed(1)} FPS` : 'Measuring FPS...'}
+                {liveMetrics?.processed_fps != null ? `${liveMetrics.processed_fps.toFixed(1)} processed FPS` : '— FPS'}
               </span>
             </div>
-            <div className="absolute bottom-3 left-3 z-20">
-              <Button size="sm" variant="danger" onClick={() => void stopLiveCapture()}>
+            <div className="absolute bottom-3 left-3 z-20 flex flex-wrap gap-2">
+              {connection === 'failed' && <Button size="sm" variant="secondary" onClick={reconnect}>Reconnect Pose Stream</Button>}
+              <Button size="sm" variant="danger" disabled={!!busy} onClick={() => void stopLiveCapture()}>
                 <Square className="h-3.5 w-3.5" />
                 Stop Capture
               </Button>
@@ -442,14 +488,17 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
             <p className="mt-1 max-w-sm text-xs text-[#9E9D98]">
               {liveCaptureAvailable
                 ? 'Select a camera source and resolution above, then start capture to stream real-time pose packets.'
-                : 'The connected backend does not provide live camera and pose streaming.'}
+                : liveHealth?.engine?.available && !liveHealth.capabilities.pose_landmarker
+                  ? 'Install the requested Pose Landmarker model to start capture.'
+                  : snapshot?.error?.message ?? 'The backend needs compatible v2 pose and MJPEG streams.'}
             </p>
             {liveError && (
               <p className="mt-2 text-xs text-[#FCA5A5]">{liveError}</p>
             )}
-            <Button variant="primary" size="md" className="mt-4" disabled={!liveCaptureAvailable} onClick={handleStartLive}>
+            {snapshot?.state === 'RUNNING' && <p className="mt-2 text-xs text-[#FCA5A5]">The camera is owned by another session.</p>}
+            <Button variant="primary" size="md" className="mt-4" disabled={!liveCaptureAvailable || !availableDevices.length || !!busy} onClick={() => void startLiveCapture()}>
               <Play className="h-3.5 w-3.5" />
-              Start Live Capture
+              {busy ?? 'Start Live Capture'}
             </Button>
           </div>
         )}
@@ -471,13 +520,13 @@ export const CameraFeedViewport: React.FC<CameraFeedViewportProps> = ({ frame })
             </strong>
           </span>
           <span className="text-[var(--mf-text-subtle)]">·</span>
-          <span className="font-mono-tabular">{resolution}</span>
+          <span className="font-mono-tabular">{displayedResolution}</span>
         </div>
         <div className="font-mono-tabular">
           {mode === 'preview'
             ? `${fps} FPS (Demo)`
-            : liveMetrics
-              ? `${liveMetrics.capture_fps.toFixed(1)} cap / ${liveMetrics.inference_fps.toFixed(1)} inf FPS`
+            : liveMetrics?.capture_fps != null && liveMetrics.processed_fps != null
+              ? `${liveMetrics.capture_fps.toFixed(1)} cap / ${liveMetrics.processed_fps.toFixed(1)} processed FPS`
               : '-- FPS'}
         </div>
       </div>

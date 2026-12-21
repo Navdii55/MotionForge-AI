@@ -22,11 +22,13 @@ import { StudioCanvas } from '@/src/three/StudioCanvas';
 import { CameraFeedViewport } from '@/src/studio/CameraFeedViewport';
 import { TimelinePanel } from '@/src/studio/TimelinePanel';
 import { TrackingControlPanel } from '@/src/studio/TrackingControlPanel';
+import { LiveSkeleton } from '@/src/three/LiveSkeleton';
 import { Button } from '@/src/components/ui/button';
 import { Tooltip } from '@/src/components/ui/tooltip';
 
 export const LiveCapturePage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
+  const liveView = useStudioStore((s) => s.poseFilterView);
   const recordingsAvailable = useStudioStore((s) => hasLiveCapability(s, 'recordings'));
   const liveCaptureActive = useStudioStore((s) => s.liveCaptureActive);
   const liveRecordingActive = useStudioStore((s) => s.liveRecordingActive);
@@ -258,7 +260,7 @@ export const LiveCapturePage: React.FC = () => {
                   <div className="flex items-center gap-2 min-w-0">
                     <Box className="h-3.5 w-3.5 shrink-0 text-[#FF642E]" />
                     <span className="font-display text-xs font-semibold text-[var(--mf-text)] whitespace-nowrap">
-                      3D Avatar Viewport
+                      {mode === 'live' ? 'Live 3D Skeleton' : '3D Avatar Viewport'}
                     </span>
                     <span className="text-[11px] text-[var(--mf-text-subtle)] whitespace-nowrap">
                       · {sourceLabel}
@@ -328,7 +330,9 @@ export const LiveCapturePage: React.FC = () => {
                     cameraResetNonce={cameraResetNonce}
                     showFloorGrid={showFloorGrid}
                     drivePlayback={mode === 'preview'}
+                    liveSkeleton={mode === 'live'}
                   >
+                    {mode === 'live' ? <LiveSkeleton view={liveView} /> : <>
                     <ArticulatedAvatar
                       frame={frame}
                       avatarId={selectedAvatarId}
@@ -347,6 +351,7 @@ export const LiveCapturePage: React.FC = () => {
                         opacity={0.78}
                       />
                     )}
+                    </>}
                   </StudioCanvas>
 
                   {frame && (

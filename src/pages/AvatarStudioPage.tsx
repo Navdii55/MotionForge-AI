@@ -306,7 +306,7 @@ export const AvatarStudioPage: React.FC = () => {
             lightIntensity={studioLightIntensity}
             drivePlayback={mode === 'preview' && !showRestPoseOverride}
           >
-            <ArticulatedAvatar
+            {mode === 'preview' && <ArticulatedAvatar
               frame={frame}
               avatarId={selectedAvatarId}
               scale={avatarScale}
@@ -318,11 +318,12 @@ export const AvatarStudioPage: React.FC = () => {
               restPoseOverride={showRestPoseOverride ? restPoseMode : null}
               customGlb={customGlb}
               boneMapping={boneMapping}
-            />
+            />}
             {showJoints && !showRestPoseOverride && frame && (
               <SkeletonVisualizer landmarks={frame.landmarks} showBones showJoints opacity={0.65} />
             )}
           </StudioCanvas>
+          {mode === 'live' && <p className="pointer-events-none absolute inset-x-0 top-1/2 text-center text-xs text-[var(--mf-text-muted)]">Live avatar retargeting is unavailable.</p>}
         </div>
       </div>
 

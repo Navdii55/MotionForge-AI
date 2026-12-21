@@ -304,13 +304,13 @@ export const AnimationEditorPage: React.FC = () => {
           showFloorGrid={showFloorGrid}
           drivePlayback={hasLoadedClip}
         >
-          <ArticulatedAvatar
+          {mode === 'preview' && <ArticulatedAvatar
             frame={frame}
             avatarId={selectedAvatarId}
             showHands={handTracking}
             showFace={faceTracking}
             smoothing={editorSmoothing}
-          />
+          />}
           {showJoints && frame && (
             <SkeletonVisualizer landmarks={frame.landmarks} showBones showJoints opacity={0.65} />
           )}
@@ -320,10 +320,10 @@ export const AnimationEditorPage: React.FC = () => {
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="rounded-lg border border-[var(--mf-border-strong)] bg-[var(--mf-surface-elevated)]/95 px-5 py-4 text-center shadow-lg">
               <p className="font-display text-xs font-semibold text-[var(--mf-text)]">
-                No Live Recording Selected
+                {recordingsAvailable ? 'No Live Recording Selected' : 'Live Editing Unavailable'}
               </p>
               <p className="mt-1 max-w-xs text-[11px] text-[var(--mf-text-muted)]">
-                Select a completed Live AI recording above or open one from Motion Library. Preview sequences remain isolated in Preview mode.
+                {recordingsAvailable ? 'Select a completed Live AI recording or open one from Motion Library.' : 'Switch to Preview Mode to edit demonstration animations.'}
               </p>
             </div>
           </div>

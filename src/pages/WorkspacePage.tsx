@@ -20,6 +20,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 
 export const WorkspacePage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
+  const liveSnapshot = useStudioStore((s) => s.liveSnapshot);
+  const liveSession = useStudioStore((s) => s.liveSessionId);
+  const liveHealth = useStudioStore((s) => s.liveHealth);
   const backendStatus = useStudioStore((s) => s.backendStatus);
   const liveCaptureAvailable = useStudioStore(canCaptureLive);
   const videoUploadAvailable = useStudioStore((s) => hasLiveCapability(s, 'video_upload'));
@@ -200,12 +203,19 @@ export const WorkspacePage: React.FC = () => {
               <strong className="font-medium text-[var(--mf-text)]">
                 {mode === 'live'
                   ? liveCaptureAvailable
-                    ? `${availableDevices.length} detected`
+                    ? `${availableDevices.length} configured`
                     : 'Unavailable'
                   : 'Preview Mode'}
               </strong>
             </span>
           </div>
+          {mode === 'live' && <div>
+            {liveSession ? `Capture ${liveSnapshot?.state ?? 'STARTING'} · ${liveSession.slice(0, 8)}` : liveSnapshot?.state ?? 'Idle'}
+            {liveHealth?.engine && ` · ${liveHealth.engine.streaming_ready ? 'Stream ready' : 'Stream unavailable'}`}
+            {liveHealth?.capabilities.pose_landmarker && ' · Body'}
+            {liveHealth?.capabilities.hand_landmarker && ' · Hands'}
+            {liveHealth?.capabilities.stabilized_skeleton && ' · Stabilization'}
+          </div>}
         </div>
       </div>
 
@@ -230,7 +240,7 @@ export const WorkspacePage: React.FC = () => {
               </p>
               <p className="mt-1 max-w-xs text-[11px] text-[var(--mf-text-muted)]">
                 {mode === 'live'
-                  ? 'Start a Live Capture session and save a recording to populate your backend SQLite library.'
+                  ? 'Live recording and library storage are unavailable.'
                   : 'Record a capture session or restore demonstration sequences in Settings.'}
               </p>
               <Button variant="primary" size="sm" className="mt-3" onClick={() => setPage('live-capture')}>

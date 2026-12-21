@@ -18,9 +18,15 @@ import { MEDIAPIPE_LANDMARKS } from '@/src/data/skeletonTopology';
 import { useLibraryStore } from '@/src/stores/useLibraryStore';
 import { useStudioStore } from '@/src/stores/useStudioStore';
 import { validWorld } from '@/src/utils/landmarks';
+import { LiveAnalytics } from '@/src/studio/LiveAnalytics';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/src/components/ui/select';
 
 export const MotionAnalyticsPage: React.FC = () => {
+  const mode = useStudioStore((s) => s.mode);
+  return mode === 'live' ? <LiveAnalytics /> : <RecordedAnalytics />;
+};
+
+const RecordedAnalytics: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
   const backendStatus = useStudioStore((s) => s.backendStatus);
   const previewRecordings = useLibraryStore((s) => s.previewRecordings);

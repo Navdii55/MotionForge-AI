@@ -11,9 +11,16 @@ import { TimelinePanel } from '@/src/studio/TimelinePanel';
 import { Button } from '@/src/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/src/components/ui/select';
 import { Switch } from '@/src/components/ui/switch';
+import { LiveSkeleton } from '@/src/three/LiveSkeleton';
+import { LiveJointInspector } from '@/src/studio/LiveJointInspector';
 
 export const SkeletonStudioPage: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
+  const liveTracking = useStudioStore((s) => s.liveTrackingState);
+  const liveSession = useStudioStore((s) => s.liveSessionId);
+  const liveSmoothing = useStudioStore((s) => s.liveSnapshot?.configuration?.smoothing);
+  const bodyVisible = useStudioStore((s) => s.bodyTracking);
+  const handsVisible = useStudioStore((s) => s.showLiveHands);
   const selectedJointId = useStudioStore((s) => s.selectedJointId);
   const showJointLabels = useStudioStore((s) => s.showJointLabels);
   const showSkeleton = useStudioStore((s) => s.showSkeleton);
@@ -27,6 +34,7 @@ export const SkeletonStudioPage: React.FC = () => {
   const setSelectedJointId = useStudioStore((s) => s.setSelectedJointId);
   const setTrackingControl = useStudioStore((s) => s.setTrackingControl);
   const triggerCameraReset = useStudioStore((s) => s.triggerCameraReset);
+  const setCameraPreset = useStudioStore((s) => s.setCameraPreset);
 
   const previewSequenceId = usePlaybackStore((s) => s.previewSequenceId);
   const setPreviewSequence = usePlaybackStore((s) => s.setPreviewSequence);
@@ -48,10 +56,10 @@ export const SkeletonStudioPage: React.FC = () => {
             <div className="flex items-center gap-2.5">
               <Bone className="h-4 w-4 text-[#FF642E]" />
               <span className="font-display text-xs font-semibold text-[var(--mf-text)]">
-                33-Landmark 3D Skeleton
+                {mode === 'live' ? 'Body and Hand Skeleton' : '33-Landmark 3D Skeleton'}
               </span>
               <span className="text-[11px] text-[var(--mf-text-muted)]">
-                · {sourceLabel} ({poseFilterView === 'filtered' ? 'Filtered' : 'Raw'})
+                · {sourceLabel}{mode === 'live' && ` · ${liveTracking.replace('_', ' ')}${liveSmoothing === 'off' ? ' · Smoothing off' : ''}`}
               </span>
             </div>
 
@@ -84,7 +92,7 @@ export const SkeletonStudioPage: React.FC = () => {
                       : 'text-[var(--mf-text-muted)] hover:text-[var(--mf-text)]'
                   }`}
                 >
-                  Filtered
+                  {mode === 'live' ? 'Stabilized' : 'Filtered'}
                 </button>
                 <button
                   type="button"
@@ -95,9 +103,20 @@ export const SkeletonStudioPage: React.FC = () => {
                       : 'text-[var(--mf-text-muted)] hover:text-[var(--mf-text)]'
                   }`}
                 >
-                  Raw
+                  {mode === 'live' ? 'Canonical' : 'Raw'}
                 </button>
+                {mode === 'live' && <button type="button" aria-pressed={poseFilterView === 'overlay'}
+                  onClick={() => setTrackingControl('poseFilterView', 'overlay')}
+                  className={`rounded-sm px-2 py-0.5 text-[11px] ${poseFilterView === 'overlay' ? 'bg-[#FF642E] text-white' : ''}`}>Compare</button>}
               </div>
+              {mode === 'live' && <>
+                <Button size="sm" variant={bodyVisible ? 'primary' : 'secondary'} onClick={() => setTrackingControl('bodyTracking', !bodyVisible)}>Body</Button>
+                <Button size="sm" variant={handsVisible ? 'primary' : 'secondary'} onClick={() => setTrackingControl('showLiveHands', !handsVisible)}>Hands</Button>
+                <Select value={cameraPreset} onValueChange={(v) => setCameraPreset(v as typeof cameraPreset)}>
+                  <SelectTrigger className="h-7 w-28 text-xs" aria-label="Camera view"><SelectValue /></SelectTrigger>
+                  <SelectContent>{['perspective', 'front', 'side', 'rear'].map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>
+                </Select>
+              </>}
 
               <Button
                 size="sm"
@@ -132,8 +151,9 @@ export const SkeletonStudioPage: React.FC = () => {
               showFloorGrid={showFloorGrid}
               showAxes={showAxes}
               drivePlayback={mode === 'preview'}
+              liveSkeleton={mode === 'live'}
             >
-              {activeLandmarks.length > 0 && (
+              {mode === 'live' ? <LiveSkeleton view={poseFilterView} /> : activeLandmarks.length > 0 && (
                 <SkeletonVisualizer
                   landmarks={activeLandmarks}
                   selectedJointId={selectedJointId}
@@ -146,14 +166,14 @@ export const SkeletonStudioPage: React.FC = () => {
               )}
             </StudioCanvas>
 
-            {mode === 'live' && activeLandmarks.length === 0 && (
+            {mode === 'live' && (!liveSession || ['no_person', 'stale', 'stopped', 'error'].includes(liveTracking)) && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="rounded-lg border border-[var(--mf-border-strong)] bg-[var(--mf-surface-elevated)]/95 px-5 py-4 text-center shadow-lg">
                   <p className="font-display text-xs font-semibold text-[var(--mf-text)]">
-                    No Live Pose Stream Active
+                    {liveSession ? `Tracking · ${liveTracking.replace('_', ' ')}` : 'No Live Pose Stream Active'}
                   </p>
                   <p className="mt-1 text-[11px] text-[var(--mf-text-muted)]">
-                    Start a Live Capture session or switch to Preview Mode to inspect demonstration landmarks.
+                    {liveSession ? 'Waiting for valid landmarks.' : 'Start a session in Live Capture.'}
                   </p>
                 </div>
               </div>
@@ -174,7 +194,7 @@ export const SkeletonStudioPage: React.FC = () => {
 
           <div className="flex flex-col gap-3 p-3.5 text-xs">
             {/* Selected Joint Coordinates */}
-            {selectedLandmark ? (
+            {mode === 'live' ? <LiveJointInspector /> : selectedLandmark ? (
               <div className="rounded-md border border-[var(--mf-border)] bg-[var(--mf-surface-elevated)] p-3">
                 <div className="flex items-center justify-between">
                   <span className="font-display text-xs font-semibold text-[#FF642E]">
@@ -237,6 +257,7 @@ export const SkeletonStudioPage: React.FC = () => {
             </div>
 
             {/* 33 Landmark List */}
+            {mode === 'preview' && <>
             <div className="text-[11px] font-semibold text-[var(--mf-text-muted)]">
               33 Landmarks
             </div>
@@ -265,6 +286,7 @@ export const SkeletonStudioPage: React.FC = () => {
                 );
               })}
             </div>
+            </>}
           </div>
         </aside>
       </div>

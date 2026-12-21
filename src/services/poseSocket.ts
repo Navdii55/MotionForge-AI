@@ -1,125 +1,97 @@
-import type { WsPoseMessage } from '@/src/types/api';
-import { validateWsServerMessage } from '@/src/services/wsValidation';
+import { backendEndpoint } from './apiClient.ts';
+import { parseTrackingMessage } from './trackingValidation.ts';
+import type { StreamMessage } from './trackingValidation';
+import type { Connection } from '../types/tracking';
 
-export interface PoseSocketHandlers {
-  onPose: (pose: WsPoseMessage) => void;
-  onStatus: (state: string, message?: string) => void;
-  onError: (code: string, message: string) => void;
-  onClose: (reason: string) => void;
+interface PoseSocketHandlers {
+  onMessage: (message: StreamMessage) => void;
+  onState: (state: Connection) => void;
+  onStale: () => void;
 }
 
 export class PoseWebSocketService {
-  private socket: WebSocket | null = null;
-  private lastSeq = -1;
-  private lastTimestampMs = -1;
-  private staleTimer: number | null = null;
-  private activeSessionId: string | null = null;
+  private cancel?: () => void;
 
-  public connect(baseHttpUrl: string, sessionId: string, handlers: PoseSocketHandlers): void {
+  connect(base: string, sessionId: string, handlers: PoseSocketHandlers, raw = false): void {
     this.disconnect();
-
-    this.activeSessionId = sessionId;
-    this.lastSeq = -1;
-    this.lastTimestampMs = -1;
-
-    const wsBase = baseHttpUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:').replace(/\/+$/, '');
-    const url = `${wsBase}/ws/pose?session_id=${encodeURIComponent(sessionId)}`;
-
-    try {
-      this.socket = new WebSocket(url);
-    } catch (err) {
-      handlers.onError('WS_INIT_FAILED', err instanceof Error ? err.message : 'Failed to open WebSocket');
-      return;
-    }
-
-    const resetStaleWatchdog = () => {
-      if (this.staleTimer !== null) {
-        window.clearTimeout(this.staleTimer);
-      }
-      this.staleTimer = window.setTimeout(() => {
-        handlers.onStatus('stale', 'No pose packets received within 1500ms');
-      }, 1500);
-    };
-
-    this.socket.onopen = () => {
-      handlers.onStatus('starting', 'WebSocket stream connected');
-      resetStaleWatchdog();
-    };
-
-    this.socket.onmessage = (event) => {
-      let parsed: unknown;
+    const url = backendEndpoint(base, '/ws/pose');
+    url.protocol = 'ws:';
+    url.searchParams.set('session_id', sessionId);
+    url.searchParams.set('version', '2');
+    if (raw) url.searchParams.set('raw', 'true');
+    let socket: WebSocket | undefined;
+    let retry: ReturnType<typeof setTimeout>;
+    let watchdog: ReturnType<typeof setTimeout>;
+    let heartbeat: ReturnType<typeof setTimeout>;
+    let attempt = 0;
+    let stopped = false;
+    let lastSeq = -1;
+    let lastTime = -1;
+    const open = () => {
+      handlers.onState(attempt ? 'reconnecting' : 'connecting');
+      let connection: WebSocket;
       try {
-        parsed = JSON.parse(String(event.data));
+        connection = socket = new WebSocket(url);
       } catch {
-        handlers.onError('WS_INVALID_JSON', 'Malformed JSON packet received from /ws/pose');
+        handlers.onState('failed');
         return;
       }
-
-      const validation = validateWsServerMessage(parsed);
-      if (!validation.ok) {
-        handlers.onError(validation.code, validation.reason);
-        return;
-      }
-
-      const msg = validation.message;
-      if (msg.type === 'pose') {
-        if (msg.session_id !== this.activeSessionId) return;
-        // Discard stale or out-of-order packets per BACKEND_SCHEMA.md
-        if (msg.seq <= this.lastSeq || msg.t_ms < this.lastTimestampMs) {
+      const current = () => !stopped && socket === connection;
+      const watchConnection = () => {
+        clearTimeout(heartbeat);
+        heartbeat = setTimeout(() => { if (current()) connection.close(); }, 5000);
+      };
+      watchConnection();
+      connection.onopen = () => {
+        if (current()) handlers.onState('connected');
+      };
+      connection.onmessage = ({ data }) => {
+        if (!current()) return;
+        const msg = parseTrackingMessage(data);
+        if (!msg || (msg.session_id && msg.session_id !== sessionId)) return;
+        watchConnection();
+        if (msg.type === 'pose') {
+          if (msg.seq <= lastSeq || msg.t_ms <= lastTime) return;
+          lastSeq = msg.seq;
+          lastTime = msg.t_ms;
+          clearTimeout(watchdog);
+          watchdog = setTimeout(handlers.onStale, 1500);
+          attempt = 0;
+        } else if (msg.type === 'error' && msg.code !== 'CLIENT_LIMIT') {
+          this.disconnect();
+          handlers.onState(['SESSION_NOT_FOUND', 'NO_ACTIVE_SESSION'].includes(msg.code) ? 'expired' : 'failed');
+        } else if (msg.type === 'status' && msg.state === 'stopped') {
+          this.disconnect();
+          handlers.onState('expired');
+        }
+        handlers.onMessage(msg);
+      };
+      connection.onclose = ({ code }) => {
+        if (!current()) return;
+        clearTimeout(watchdog);
+        clearTimeout(heartbeat);
+        handlers.onStale();
+        if (code === 1008 || attempt >= 5) {
+          handlers.onState('failed');
           return;
         }
-        resetStaleWatchdog();
-        this.lastSeq = msg.seq;
-        this.lastTimestampMs = msg.t_ms;
-        handlers.onPose(msg);
-      } else if (msg.type === 'status') {
-        if (msg.session_id !== this.activeSessionId) return;
-        if (msg.state === 'tracked' || msg.state === 'starting' || msg.state === 'low_confidence') {
-          resetStaleWatchdog();
-        }
-        handlers.onStatus(msg.state, msg.message);
-      } else if (msg.type === 'error') {
-        if (msg.session_id && msg.session_id !== this.activeSessionId) return;
-        handlers.onError(msg.code, msg.message);
-      }
+        handlers.onState('reconnecting');
+        retry = setTimeout(open, Math.min(400 * 2 ** attempt++, 5000));
+      };
     };
-
-    this.socket.onerror = () => {
-      handlers.onError('WS_TRANSPORT_ERROR', 'WebSocket connection error');
+    this.cancel = () => {
+      stopped = true;
+      clearTimeout(retry);
+      clearTimeout(watchdog);
+      clearTimeout(heartbeat);
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
     };
-
-    this.socket.onclose = (event) => {
-      if (this.staleTimer !== null) {
-        window.clearTimeout(this.staleTimer);
-        this.staleTimer = null;
-      }
-      this.activeSessionId = null;
-      handlers.onClose(event.reason || `Closed (${event.code})`);
-    };
+    open();
   }
 
-  public disconnect(): void {
-    if (this.staleTimer !== null) {
-      window.clearTimeout(this.staleTimer);
-      this.staleTimer = null;
-    }
-    if (this.socket) {
-      try {
-        this.socket.onopen = null;
-        this.socket.onmessage = null;
-        this.socket.onerror = null;
-        this.socket.onclose = null;
-        if (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING) {
-          this.socket.close(1000, 'Client disconnected');
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
-      this.socket = null;
-    }
-    this.activeSessionId = null;
-    this.lastSeq = -1;
-    this.lastTimestampMs = -1;
+  disconnect(): void {
+    this.cancel?.();
+    this.cancel = undefined;
   }
 }
 

@@ -6,6 +6,10 @@ export interface LandmarkDef {
   region: 'head' | 'torso' | 'left_arm' | 'right_arm' | 'left_leg' | 'right_leg';
 }
 
+export const HAND_LANDMARK_NAMES = ['wrist', ...['thumb', 'index', 'middle', 'ring', 'little'].flatMap((finger) =>
+  (finger === 'thumb' ? ['cmc', 'mcp', 'ip', 'tip'] : ['mcp', 'pip', 'dip', 'tip']).map((part) => `${finger}_${part}`),
+)];
+
 export const MEDIAPIPE_LANDMARKS: LandmarkDef[] = [
   { id: 0, name: 'nose', region: 'head' },
   { id: 1, name: 'left_eye_inner', region: 'head' },

@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { Check, Crosshair, PanelRightClose, PanelRightOpen, RotateCcw } from 'lucide-react';
 import type { MotionFrame } from '@/src/types/motion';
 import { AVATAR_PRESETS } from '@/src/data/avatars';
-import { hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
+import { useStudioStore } from '@/src/stores/useStudioStore';
 import { Button } from '@/src/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/src/components/ui/select';
 import { Slider } from '@/src/components/ui/slider';
 import { Switch } from '@/src/components/ui/switch';
+import { LiveTrackingControls } from '@/src/studio/LiveTrackingControls';
 
 interface TrackingControlPanelProps {
   currentFrame?: MotionFrame | null;
@@ -14,11 +15,6 @@ interface TrackingControlPanelProps {
 
 export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ currentFrame = null }) => {
   const mode = useStudioStore((s) => s.mode);
-  const backendStatus = useStudioStore((s) => s.backendStatus);
-  const bodyAvailable = useStudioStore((s) => hasLiveCapability(s, 'pose_landmarker'));
-  const handAvailable = useStudioStore((s) => hasLiveCapability(s, 'hand_landmarker'));
-  const faceAvailable = useStudioStore((s) => hasLiveCapability(s, 'face_landmarker'));
-  const calibrationAvailable = useStudioStore((s) => hasLiveCapability(s, 'calibration'));
   const rightPanelOpen = useStudioStore((s) => s.rightPanelOpen);
   const setRightPanelOpen = useStudioStore((s) => s.setRightPanelOpen);
 
@@ -32,7 +28,6 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
   const trackingQuality = useStudioStore((s) => s.trackingQuality);
   const isCalibrated = useStudioStore((s) => s.isCalibrated);
   const selectedAvatarId = useStudioStore((s) => s.selectedAvatarId);
-  const liveCaptureActive = useStudioStore((s) => s.liveCaptureActive);
 
   const setTrackingControl = useStudioStore((s) => s.setTrackingControl);
   const setAvatarConfig = useStudioStore((s) => s.setAvatarConfig);
@@ -40,16 +35,6 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
   const clearCalibration = useStudioStore((s) => s.clearCalibration);
 
   const [calibNotice, setCalibNotice] = useState<string | null>(null);
-
-  const liveBackendOffline = mode === 'live' && backendStatus !== 'connected';
-  const bodyUnavailable = mode === 'live' && !bodyAvailable;
-  const handUnavailable = mode === 'live' && !handAvailable;
-  const faceUnavailable = mode === 'live' && !faceAvailable;
-  const qualityDisabled = mode === 'preview' || bodyUnavailable;
-  const calibrateDisabled =
-    mode === 'live'
-      ? !liveCaptureActive || !calibrationAvailable
-      : !currentFrame;
 
   const handleCalibrate = async () => {
     const res = await calibrateSession(currentFrame);
@@ -89,11 +74,7 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
       </div>
 
       <div className="flex flex-col gap-4 p-3.5 text-xs">
-        {liveBackendOffline && (
-          <div className="rounded-md border border-[#D93829]/50 bg-[#D93829]/10 p-2.5 text-[11px] text-[var(--mf-text)]">
-            Python backend disconnected. Live tracking controls are locked until connection is restored.
-          </div>
-        )}
+        {mode === 'live' ? <LiveTrackingControls /> : <>
 
         {/* Modalities */}
         <section className="flex flex-col gap-2.5">
@@ -106,7 +87,6 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
             <Switch
               id="ctrl-body"
               checked={bodyTracking}
-              disabled={bodyUnavailable}
               onCheckedChange={(v) => setTrackingControl('bodyTracking', v)}
             />
           </div>
@@ -119,15 +99,9 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
               <Switch
                 id="ctrl-hands"
                 checked={handTracking}
-                disabled={handUnavailable}
                 onCheckedChange={(v) => setTrackingControl('handTracking', v)}
               />
             </div>
-            {handUnavailable && (
-              <span className="text-[10px] text-[var(--mf-text-subtle)]">
-                Requires connected Python hand landmarker
-              </span>
-            )}
           </div>
 
           <div className="flex flex-col gap-0.5">
@@ -138,15 +112,9 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
               <Switch
                 id="ctrl-face"
                 checked={faceTracking}
-                disabled={faceUnavailable}
                 onCheckedChange={(v) => setTrackingControl('faceTracking', v)}
               />
             </div>
-            {faceUnavailable && (
-              <span className="text-[10px] text-[var(--mf-text-subtle)]">
-                Requires connected Python face landmarker
-              </span>
-            )}
           </div>
         </section>
 
@@ -168,7 +136,6 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
               max={1}
               step={0.05}
               value={[motionSmoothing]}
-              disabled={bodyUnavailable}
               onValueChange={([v]) => setTrackingControl('motionSmoothing', v)}
               aria-label="Motion smoothing"
             />
@@ -186,7 +153,6 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
               max={0.95}
               step={0.05}
               value={[confidenceThreshold]}
-              disabled={bodyUnavailable}
               onValueChange={([v]) => setTrackingControl('confidenceThreshold', v)}
               aria-label="Tracking confidence threshold"
             />
@@ -196,7 +162,7 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
             <span className="text-[var(--mf-text)]">Tracking Quality</span>
             <Select
               value={trackingQuality}
-              disabled={qualityDisabled}
+              disabled
               onValueChange={(v) => setTrackingControl('trackingQuality', v as typeof trackingQuality)}
             >
               <SelectTrigger aria-label="Tracking quality">
@@ -208,11 +174,7 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
                 <SelectItem value="high">High Accuracy</SelectItem>
               </SelectContent>
             </Select>
-            {mode === 'preview' && (
-              <span className="text-[10px] text-[var(--mf-text-subtle)]">
-                Inference quality applies in Live AI mode only
-              </span>
-            )}
+            <span className="text-[10px] text-[var(--mf-text-subtle)]">Inference quality applies in Live AI mode only</span>
           </div>
         </section>
 
@@ -271,14 +233,14 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
           <Button
             variant={isCalibrated ? 'tracking' : 'secondary'}
             size="md"
-            disabled={calibrateDisabled}
+            disabled={!currentFrame}
             onClick={() => void handleCalibrate()}
             className="w-full"
           >
             {isCalibrated ? <Check className="h-3.5 w-3.5" /> : <Crosshair className="h-3.5 w-3.5" />}
             {isCalibrated ? 'Recalibrate Neutral Pose' : 'Calibrate Neutral Pose'}
           </Button>
-          {isCalibrated && mode === 'preview' && (
+          {isCalibrated && (
             <Button
               variant="ghost"
               size="sm"
@@ -293,6 +255,7 @@ export const TrackingControlPanel: React.FC<TrackingControlPanelProps> = ({ curr
             <p className="text-[11px] text-[var(--mf-text-muted)] leading-snug">{calibNotice}</p>
           )}
         </section>
+        </>}
       </div>
     </aside>
   );

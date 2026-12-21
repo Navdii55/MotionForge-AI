@@ -50,7 +50,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 5
 .\.venv\Scripts\python.exe -m pytest .\backend\tests
 ```
 
-`GET /api/health` reports API health, local model availability, worker state and transport readiness. The browser Live capability map remains disabled. Uvicorn logs startup, HTTP access and server errors. The command uses Uvicorn's Sans-I/O implementation and transport pings. [Uvicorn settings](https://uvicorn.dev/settings/)
+`GET /api/health` reports API health, local model availability, worker state, transport readiness and supported Live browser capabilities. Uvicorn logs startup, HTTP access and server errors. The command uses Uvicorn's Sans-I/O implementation and transport pings. [Uvicorn settings](https://uvicorn.dev/settings/)
 
 ### Environment configuration
 
@@ -279,7 +279,7 @@ The seven-result native window smoke test exercised **S/P/G/K**, inspection, and
 
 ## Phase 4 backend tracking and streaming
 
-A dedicated worker owns one camera per API process and shares capture, CPU inference, reconstruction, calibration and stabilization. Run a single Uvicorn worker. The stand-alone diagnostic and other camera applications can use that camera after the API reaches `IDLE`. The React app continues to use Preview Mode and its existing Live capability gate.
+A dedicated worker owns one camera per API process and shares capture, CPU inference, reconstruction, calibration and stabilization. Run a single Uvicorn worker. The standalone diagnostic and other camera applications can use that camera after the API reaches `IDLE`.
 
 Download the Lite and Hand Landmarker models with the existing instructions above. Quality mode defaults to Full and needs the Full model. Re-run the requirements install to pick up the pinned WebSocket transport. Start the API using the PowerShell command in [Python setup](#python-setup-on-windows-powershell), then run this in a second PowerShell window.
 
@@ -326,6 +326,47 @@ A separate Uvicorn Sans-I/O run fed a 1024×956 prerecorded full-body fixture th
 
 To repeat the camera comparison under a consistent lighting and pose setup, run the diagnostic sequentially with `--benchmark --websockets 0 --previews 0`, `--benchmark --websockets 1 --previews 0`, and `--benchmark --websockets 2 --previews 2`. Run the standalone command with `--reconstruct --headless --warmup-frames 10 --frames 60` in place of `--view-3d`. Camera acquisition varies with exposure and driver settings. The reported capture-to-skeleton time starts when the driver delivers a frame. Independent preview and pose transports may skip different frames.
 
+## Phase 5 Live AI in the browser
+
+Use Python 3.12 and Node.js 22. From the repository root, install the dependencies and models using the setup sections above. Start FastAPI in one PowerShell window and Vite in another.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --ws websockets-sansio --ws-max-size 4096 --ws-ping-interval 10 --ws-ping-timeout 10 --env-file .\backend\.env
+```
+
+```powershell
+npm install
+npm exec -- vite --host 127.0.0.1 --port 3000
+```
+
+Open [MotionForge AI](http://127.0.0.1:3000). The backend origin defaults to `VITE_API_URL` or `http://127.0.0.1:8000`. The Settings workspace accepts a loopback HTTP origin while capture is stopped. Add the exact Vite origin to `MOTIONFORGE_CORS_ORIGINS` if using another local port.
+
+1. Select **Live AI**, then open **Live Capture**. Select a configured camera. In Tracking Controls, choose a preset, model and camera backend. Enable **Track hands** if the hand model is installed. Quality defaults to Full and requires its model file.
+2. Select **Start Live Capture**. Check the negotiated resolution in the camera footer. Start and stop may briefly report `STARTING` or `STOPPING`. If another client owns the camera, stop it from that client. To change active camera or model options, edit the next capture settings, then confirm **Restart with settings**.
+3. Change smoothing, bone stabilization, or the preview overlays from Tracking Controls. Active settings update on backend confirmation. Camera mirroring only changes the JPEG. Use **3D Skeleton** to orbit or select front, side, rear or perspective, compare canonical and stabilized geometry, and inspect body and finger IDs. Enable **Request raw model coordinates** only when inspecting the original model values.
+4. For a physical calibration check, stand upright, entirely in frame, with straight legs and arms at your sides. Keep shoulders, elbows, wrists, hips, knees and ankles visible. Select **Calibrate** and check the reason or estimated measurements. Raise both hands with palms visible and check 21 landmarks in each namespace on the same observation. Briefly cover one hand, then uncover it and check that it disappears and returns on scheduled hand frames. Leave and re-enter the frame to check body loss and recovery. In **Motion Analytics**, compare valid canonical and stabilized counts and the count of frames with both hands.
+5. Navigate between Live Capture, 3D Skeleton and Motion Analytics. The session remains active and shares one v2 WebSocket. The MJPEG request belongs to the mounted camera viewport. Select **Stop Capture**, wait for `IDLE`, then start again or return to **Preview Mode**. Closing a tab attempts to stop its own session. If abrupt tab, network or browser termination prevents cleanup, stop the session from the local API or restart the backend.
+
+Live charts use a rolling 60-sample buffer in memory. Backend capture and processed FPS, browser WebSocket receive FPS, and visible Three.js render FPS are distinct. Capture-to-skeleton timing starts when the camera driver delivers the frame. MJPEG and pose frames can be dropped independently. Tracking loss clears geometry and Live poses are not stored or replaced by demo motion. Browser Preview may still use its opt-in camera.
+
+The local API keeps its loopback, camera allowlist, origin and stream limits. Remote deployment requires authentication and transport security. Live avatar retargeting, face tracking, recording, library persistence, video upload, and Live exports remain unavailable. [API and wire contract](docs/BACKEND_SCHEMA.md)
+
+### Measured Phase 5 results
+
+Short Windows smoke runs used the same 1024×956, 25 FPS prerecorded input for backend-only and browser-connected runs. The browser ran in automated Edge with software WebGL, one v2 client and one MJPEG preview. All three presets produced an observation with 33 valid canonical body landmarks and both sets of 21 wrist-anchored hand landmarks. These measurements include the contention of software WebGL on the CPU.
+
+| Preset | Backend only FPS | With browser processed FPS | Browser receive FPS | Browser render FPS | Camera drops during browser run |
+|---|---:|---:|---:|---:|---:|
+| Performance | 17.65 | 3.99 | 4.26 | 4.22 | 107 |
+| Balanced | 16.51 | 4.47 | 3.88 | 3.85 | 115 |
+| Quality | 10.63 | 3.76 | 3.77 | 3.71 | 128 |
+
+Latest sampled browser-connected stages across the three runs were 186–208 ms for body inference, 42–47 ms for hands, 0.42–0.84 ms for reconstruction, 1.15–1.97 ms for smoothing, 2.54–3.42 ms for JSON, and 2.68–4.79 ms for JPEG. The sampled browser body-buffer update was at most 0.10 ms at the timer's resolution. Backend CPU was 45–55% of one logical core. Backend working set was 275–289 MiB, and browser JavaScript heap was 60–81 MiB. These are short samples from software-rendered automation. GPU throughput and sensor-to-display latency were not measured.
+
+The physical webcam delivered MJPEG at 640×480 in Performance with 3.37 processed FPS over 23 frames in the software browser run. Balanced and Quality initially reported camera-unavailable errors. Both worked in the standalone diagnostic, then in a Direct3D browser retry over 8–9 frames. Balanced negotiated 960×540 at 11.55 processed FPS with five body detections and one drop. Quality negotiated 1280×720 at 12.81 processed FPS with zero body detections and zero drops. Both released the camera when stopped. The short webcam tests did not establish throughput with a fully visible person and both hands.
+
+The separate user-reported Phase 4 Quality diagnostic reached 26.19 processed FPS at 1280×720 with 300/300 frames detecting a body, 17 drops and 35.678 ms capture-to-skeleton processing. Each hand individually reached 21 landmarks. That diagnostic did not establish simultaneous valid full-body and two-hand throughput. The Phase 5 prerecorded fixture exercised simultaneous reconstruction and calibration rejection. Mocked neutral-pose tests exercised successful calibration.
+
 ## Operating Modes
 
 1. **Preview Mode**
@@ -335,18 +376,18 @@ To repeat the camera comparison under a consistent lighting and pose setup, run 
    - Persists Preview recordings and export history locally in IndexedDB.
 2. **Live AI Mode**
    - Shows the connection status of the Python API and enables features only when the API advertises their capability.
-   - Phase 4 provides local backend streaming through the diagnostic client. Browser device discovery, Live capture, upload, calibration, recordings, and export capabilities remain gated.
+   - Phase 5 uses the local Python worker for camera capture, body and fingers, reconstruction, stabilization, calibration, and runtime analytics.
 
 ## Current Limitations & Future Backend Features
 
 - **BVH, GLB, and FBX Exports**: Disabled in the UI until the Python backend `/api/exports` and optional Blender exporter pipeline are connected. Valid **JSON** and **CSV** exports work natively in the browser.
-- **Hand & Face Landmarkers**: Hand curl and face blendshape tracks are driven by demonstration fixtures in Preview mode and gated on backend capability flags in Live AI mode.
+- **Hands and face**. Live AI supports finger landmarks from the Python Hand Landmarker. Preview hand curl and face blendshapes come from demonstration fixtures.
 
 ## Architecture notes
 
 - Phase 0 introduced the FastAPI shell and health check. Phase 4 adds the managed engine and transport routes.
 - The technical requirements show the frontend under `frontend/` on port 5173. The existing Vite app occupies the repository root and starts on port 3000.
-- The frontend currently computes joint angles from Live packets and smooths recorded motion for playback. Core Live motion processing and analytics belong in Python as those services are implemented. Preview uses local motion fixtures and browser JSON/CSV exports.
+- The frontend renders the coordinates and estimated angles supplied by the Python worker. Frontend playback smoothing applies to recorded or demonstration motion. Preview uses local motion fixtures and browser JSON/CSV exports.
 - The frontend validates sparse pose arrays and looks up landmarks by ID, including both hips.
 
 ## Project Documentation

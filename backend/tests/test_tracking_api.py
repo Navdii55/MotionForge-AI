@@ -128,6 +128,21 @@ def test_concurrent_start_repeated_stop_and_reopen(hardware):
     assert hardware.opens == hardware.releases == hardware.graph_releases == 2
 
 
+def test_browser_session_id_does_not_adopt_an_identically_configured_camera(hardware):
+    session = uuid4()
+    other = uuid4()
+    with client() as http:
+        path = f"/api/tracking/start?session_id={session}"
+        assert http.post(path).json()["session_id"] == str(session)
+        assert http.post(path).json()["session_id"] == str(session)
+        assert http.post(path, json={"width": 960}).json()["code"] == "SESSION_CONFIG_CONFLICT"
+        assert http.post(f"/api/tracking/start?session_id={other}").json()["code"] == "CAMERA_BUSY"
+        assert http.patch(f"/api/tracking/config?session_id={other}", json={"smoothing": "off"}).status_code == 404
+        assert http.get(f"/api/tracking/metrics?session_id={other}").status_code == 404
+        assert http.post("/api/tracking/stop", json={"session_id": str(other)}).status_code == 404
+        assert http.get("/api/tracking/status").json()["session_id"] == str(session)
+
+
 @pytest.mark.parametrize("payload,code,status", [
     ({"camera_index": 1}, "CAMERA_NOT_CONFIGURED", 422),
     ({"camera_index": -1}, "INVALID_REQUEST", 422),
@@ -201,6 +216,8 @@ def test_runtime_calibration_reset_tracking_loss_and_both_protocols(hardware):
             assert "stabilized" not in filtered_off["body"][0]
             calibrated = http.post("/api/tracking/calibrate", json={"session_id": session})
             assert calibrated.json()["calibrated"], calibrated.text
+            measurements = http.get("/api/tracking/status").json()["calibration"]["measurements"]
+            assert measurements["shoulder_width_m"] > 0 and len(measurements["leg_lengths_m"]) == 2
             assert socket_frame(current, lambda item: item["calibration"]["calibrated"])
             assert http.post("/api/tracking/reset").status_code == 202
             until(http, lambda status: not status["reset_pending"])

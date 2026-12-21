@@ -17,6 +17,7 @@ interface StudioCanvasProps {
   showAxes?: boolean;
   lightIntensity?: number;
   drivePlayback?: boolean;
+  liveSkeleton?: boolean;
   className?: string;
 }
 
@@ -26,16 +27,19 @@ function StudioEnvironment({
   showFloorGrid,
   showAxes,
   isSoftwareGl,
+  liveSkeleton,
 }: {
   theme: 'dark' | 'light';
   lightIntensity: number;
   showFloorGrid: boolean;
   showAxes: boolean;
   isSoftwareGl: boolean;
+  liveSkeleton: boolean;
 }) {
   const { gl, scene } = useThree();
 
   useEffect(() => {
+    if (liveSkeleton) return;
     const pmrem = new THREE.PMREMGenerator(gl);
     const env = new RoomEnvironment();
     const rt = pmrem.fromScene(env, 0.04);
@@ -46,7 +50,7 @@ function StudioEnvironment({
       scene.environment = null;
       rt.dispose();
     };
-  }, [gl, scene]);
+  }, [gl, scene, liveSkeleton]);
 
   const bgHex = theme === 'dark' ? '#181818' : '#E9E6DF';
   const floorHex = theme === 'dark' ? '#1D1D1F' : '#DFDCD4';
@@ -66,7 +70,7 @@ function StudioEnvironment({
         position={[3.2, 5.2, 3.6]}
         intensity={1.75 * lightIntensity}
         color="#FFF6EC"
-        castShadow={!isSoftwareGl}
+        castShadow={!isSoftwareGl && !liveSkeleton}
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
         shadow-camera-near={0.5}
@@ -130,7 +134,7 @@ function CameraController({
   drivePlayback: boolean;
 }) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const { camera } = useThree();
+  const { camera, invalidate } = useThree();
   const animatingRef = useRef(false);
   const targetPosRef = useRef(new THREE.Vector3(2.15, 1.45, 2.55));
   const targetLookRef = useRef(new THREE.Vector3(0, 0.9, 0));
@@ -140,7 +144,8 @@ function CameraController({
     targetPosRef.current.set(...pose.position);
     targetLookRef.current.set(...pose.target);
     animatingRef.current = true;
-  }, [preset, resetNonce]);
+    invalidate();
+  }, [preset, resetNonce, invalidate]);
 
   useFrame((_state, delta) => {
     if (drivePlayback) {
@@ -190,6 +195,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   showAxes = false,
   lightIntensity = 1.0,
   drivePlayback = false,
+  liveSkeleton = false,
   className = '',
 }) => {
   const theme = useSettingsStore((s) => s.theme);
@@ -210,7 +216,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   return (
     <div className={`relative h-full w-full overflow-hidden ${className}`}>
       <Canvas
-        shadows={!isSoftwareGl}
+        frameloop={liveSkeleton ? 'demand' : 'always'}
+        shadows={!isSoftwareGl && !liveSkeleton}
         dpr={isSoftwareGl ? 1 : [1, 2]}
         camera={{ position: [2.15, 1.45, 2.55], fov: 42, near: 0.05, far: 40 }}
         gl={{
@@ -236,6 +243,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           showFloorGrid={showFloorGrid}
           showAxes={showAxes}
           isSoftwareGl={isSoftwareGl}
+          liveSkeleton={liveSkeleton}
         />
         <CameraController
           preset={cameraPreset}

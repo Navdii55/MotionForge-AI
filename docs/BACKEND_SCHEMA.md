@@ -33,15 +33,17 @@ Base `/api`. JSON responses and errors shaped as `{code,message,details?}`. Use 
 | Method and path | Contract |
 |---|---|
 | GET /api/cameras | Configured camera IDs and labels. No camera probing |
-| POST /api/tracking/start | Optional configuration object. Returns a session snapshot, HTTP 202 |
+| POST /api/tracking/start | Optional configuration object and `?session_id=UUID` for browser idempotency. Returns a session snapshot, HTTP 202 |
 | POST /api/tracking/stop | Optional `{session_id}`. Returns a session snapshot, HTTP 202. Repeated stops are safe |
 | GET /api/tracking/status | Lifecycle state, session ID, start time, active settings, requested and actual dimensions, active pose model, calibration, reset status, frames, tracking and metrics |
-| PATCH /api/tracking/config | Merge supported runtime settings, including individual preview fields. Restart-required fields return 409 with their names |
+| PATCH /api/tracking/config | Merge supported runtime settings, including individual preview fields. Optional `?session_id=UUID` guards against session replacement. Restart-required fields return 409 with their names |
 | POST /api/tracking/calibrate | Optional `{session_id}`. Evaluate a recent neutral-pose frame and return `calibrated`, UTC `timestamp`, visible joints and frame sequence. A stale or unsuitable frame returns 409 |
 | POST /api/tracking/reset | Optional `{session_id}`. Return HTTP 202 and clear calibration, filters and model tracking. The camera and session continue |
-| GET /api/tracking/metrics | Latest stage timing and session counters |
+| GET /api/tracking/metrics | Latest stage timing and session counters. The browser scopes reads with `?session_id=UUID` |
 
 An identical start during `STARTING` or `RUNNING` returns the same session. Incompatible starts return 409 until the camera is released. Poll status after a 202. States are `IDLE`, `STARTING`, `RUNNING`, `STOPPING`, and `ERROR`. An unavailable model returns 503 at start. Camera or inference failures during startup or capture appear under `error` in the session snapshot. If the driver does not release in time, restart the API to recover access. Calibration data and metrics are held in memory for the session.
+
+When a browser supplies a session UUID, retrying that UUID with the same configuration returns its snapshot. Supplying a different UUID while another session owns the camera returns 409, even if the requested configuration is identical. The UUID for this local contract is an identifier. Calibrated status can include estimated shoulder and hip width, torso length, and anatomical left/right arm and leg lengths in meters.
 
 | Configuration | Supported values |
 |---|---|
@@ -73,7 +75,9 @@ V2 retains the v1 fields and adds the following.
 
 `GET /api/capture/{session_id}/preview` sends `multipart/x-mixed-replace; boundary=frame`. Each part carries `Content-Type: image/jpeg`, `Content-Length`, `X-Frame-Id`, and `X-Timestamp-Ms`. The worker uses one aspect-preserving preview configuration and encodes frames while viewers are connected. The optional image-space overlays come from the same capture sample as reconstruction.
 
-WebSocket and MJPEG use the same session and frame identifiers. Each subscriber has one waiting packet and can skip different frames, so a matching ID indicates a common capture sample without implying simultaneous delivery. A browser image element does not expose multipart headers to JavaScript. Both transports share the eight-client local limit. Tracking routes require loopback peer and Host, and supplied browser origins must be allowed. Browser Live capabilities remain false during Phase 4.
+WebSocket and MJPEG use the same session and frame identifiers. Each subscriber has one waiting packet and can skip different frames, so a matching ID indicates a common capture sample without implying simultaneous delivery. A browser image element does not expose multipart headers to JavaScript. Both transports share the eight-client local limit. Tracking routes require loopback peer and Host, and supplied browser origins must be allowed.
+
+Phase 5 advertises local camera discovery and capture, model-backed body and hand tracking, canonical and stabilized skeletons, calibration, configuration and metrics. The frontend checks support for both transports and pose v2 before starting. One shared socket owns the current session subscription across workspaces. Bounded reconnects preserve session and frame ordering, and camera previews disconnect when their viewport closes. Live motion and camera images are transient.
 
 ## SQLite tables
 - capture_sessions(id PK, source, state, started_at, ended_at, config_json)

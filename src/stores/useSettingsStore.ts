@@ -3,6 +3,8 @@ import { persist } from 'zustand/middleware';
 import type { AvatarStyleId } from '@/src/types/avatar';
 import type { ThemeMode } from '@/src/types/studio';
 import { apiClient, getDefaultBackendUrl } from '@/src/services/apiClient';
+import { defaultTracking } from '@/src/types/tracking';
+import type { TrackingConfig } from '@/src/types/tracking';
 
 export interface SettingsState {
   cameraSource: string;
@@ -16,6 +18,7 @@ export interface SettingsState {
   theme: ThemeMode;
   uiAnimations: boolean;
   backendUrl: string;
+  liveDefaults: TrackingConfig;
   persistPreviewLocal: boolean;
   retainRawLandmarks: boolean;
   noRawVideoDefault: boolean;
@@ -39,6 +42,7 @@ const DEFAULT_SETTINGS = {
   theme: 'dark' as ThemeMode,
   uiAnimations: true,
   backendUrl: getDefaultBackendUrl(),
+  liveDefaults: defaultTracking,
   persistPreviewLocal: true,
   retainRawLandmarks: true,
   noRawVideoDefault: true,

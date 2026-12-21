@@ -103,7 +103,14 @@ class TrackingWorker:
                 }, "active_pose_model": s.model, "frame_count": s.metrics.get("frame_count", 0),
                 "tracking_status": self._tracking(s),
                 "calibration": {"calibrated": s.calibration is not None, "timestamp": s.calibrated_at,
-                                "seq": s.calibration.seq if s.calibration is not None else None},
+                                "seq": s.calibration.seq if s.calibration is not None else None,
+                                "measurements": ({
+                                    "shoulder_width_m": s.calibration.shoulder_width_m,
+                                    "hip_width_m": s.calibration.hip_width_m,
+                                    "torso_length_m": s.calibration.torso_length_m,
+                                    "arm_lengths_m": s.calibration.arm_lengths_m,
+                                    "leg_lengths_m": s.calibration.leg_lengths_m,
+                                } if s.calibration is not None else None)},
                 "reset_pending": s.reset_epoch != s.applied_reset, "revision": s.revision,
                 "error": self._error, "metrics": self._metrics(s),
             }
@@ -115,17 +122,21 @@ class TrackingWorker:
                 "ws_frames_sent": sent, "ws_frames_per_second": round(sent / elapsed, 2),
                 "ws_bytes_per_second": round(size / elapsed, 2)}
 
-    def start(self, config: TrackingConfig) -> dict:
+    def start(self, config: TrackingConfig, requested_id: UUID | None = None) -> dict:
         with self._lock:
             if self._closing or self._quarantined:
                 raise TrackingError(503, "WORKER_UNAVAILABLE", "Restart the backend before opening the camera.")
-            if self._state in ("STARTING", "RUNNING") and self._session.config == config:
+            if requested_id is not None and self._session is not None and self._session.id == str(requested_id):
+                if self._session.config != config:
+                    raise TrackingError(409, "SESSION_CONFIG_CONFLICT", "This session already has different settings.")
+                return self.status()
+            if requested_id is None and self._state in ("STARTING", "RUNNING") and self._session.config == config:
                 return self.status()
             if self._thread is not None and self._thread.is_alive():
                 raise TrackingError(409, "CAMERA_BUSY", "Stop the active session and wait for camera release.")
             if config.camera_index not in self.camera_indices:
                 raise TrackingError(422, "CAMERA_NOT_CONFIGURED", "Select a configured local camera index.")
-            session = Session(str(uuid4()), config)
+            session = Session(str(requested_id or uuid4()), config)
             models = available_models()
             if not models[session.model] or (config.hands and not models["hands"]):
                 raise TrackingError(503, "MODEL_UNAVAILABLE", "Install the requested local model files.",
@@ -158,14 +169,14 @@ class TrackingWorker:
             self.hub.wake(s.id, s.revision)
             return self.status()
 
-    def patch(self, settings: TrackingConfig) -> dict:
+    def patch(self, settings: TrackingConfig, session_id: UUID | None = None) -> dict:
         updates = settings.model_dump(exclude_unset=True)
         restart = sorted(updates.keys() - RUNTIME_FIELDS)
         if restart:
             raise TrackingError(409, "RESTART_REQUIRED", "Stop and start a session to change these settings.",
                                 {"fields": restart})
         with self._lock:
-            s = self._check_session(None)
+            s = self._check_session(session_id)
             current = s.config.model_dump()
             if "preview" in updates:
                 updates["preview"] = {**current["preview"], **updates["preview"]}
@@ -311,9 +322,9 @@ class TrackingWorker:
             with self._lock:
                 self._quarantined = True
             error = {"code": "CAMERA_RELEASE_FAILED", "message": "Camera release timed out. Restart the backend."}
-        except CameraError:
+        except CameraError as exc:
             if not s.stop.is_set():
-                error = {"code": "CAMERA_UNAVAILABLE", "message": "Camera could not deliver frames. Check permissions and camera ownership."}
+                error = {"code": "CAMERA_UNAVAILABLE", "message": str(exc)}
         except Exception as exc:
             if not s.stop.is_set():
                 LOG.warning("Tracking worker failed (%s).", type(exc).__name__)

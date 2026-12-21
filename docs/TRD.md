@@ -20,6 +20,8 @@ Phase 3 pairs the unfiltered reconstruction with a stabilized `SkeletonFrame`. A
 
 Phase 4 runs the same CPU engine in one managed worker per local FastAPI process. The camera reader and transport handoffs are bounded and prefer the newest frame. Subscribers share one encoded payload per requested pose protocol variant and one JPEG per active preview frame. Camera start and stop, runtime stabilization and preview settings, neutral calibration and reset use the [tracking contract](BACKEND_SCHEMA.md#phase-4-tracking). Browser Live integration begins in Phase 5.
 
+Phase 5 keeps one browser-owned session across workspaces. Zustand holds lifecycle state and bounded analytics. The Three.js viewport reads the latest validated pose into reused instance and line buffers. Python supplies model coordinates, reconstructed geometry, stabilization and angles. MJPEG is mounted with the camera viewport and its request is cancelled on exit. Preview fixtures and optional browser webcam remain isolated from Live mode.
+
 ## Performance and security
 Single inference worker, bounded queues, drop stale live frames, limit WebSocket send rate, release camera on stop/error/shutdown. Track capture/inference/render FPS separately and latency with defined clocks. CPU first; benchmark optional CUDA models on 4 GB VRAM. Limit uploads by size/type/duration; validate decoded media, sanitize names, use generated IDs and safe paths. Bind localhost only, validate Origin for WebSocket, restrict CORS, avoid logging raw frames. No secrets in Vite variables. No public deployment without auth and transport security.
 

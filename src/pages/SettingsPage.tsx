@@ -8,10 +8,15 @@ import { Button } from '@/src/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/src/components/ui/select';
 import { Slider } from '@/src/components/ui/slider';
 import { Switch } from '@/src/components/ui/switch';
+import { backendEndpoint } from '@/src/services/apiClient';
+import { defaultTracking } from '@/src/types/tracking';
+import { LiveTrackingControls } from '@/src/studio/LiveTrackingControls';
 
 export const SettingsPage: React.FC = () => {
   const settings = useSettingsStore();
   const backendStatus = useStudioStore((s) => s.backendStatus);
+  const mode = useStudioStore((s) => s.mode);
+  const backendLocked = useStudioStore((s) => !!s.liveSessionId || !!s.liveBusy);
   const backendVersion = useStudioStore((s) => s.backendVersion);
   const checkBackendHealth = useStudioStore((s) => s.checkBackendHealth);
   const setAvatarConfig = useStudioStore((s) => s.setAvatarConfig);
@@ -39,8 +44,10 @@ export const SettingsPage: React.FC = () => {
         <Button
           size="sm"
           variant="secondary"
+          disabled={backendLocked}
           onClick={() => {
             settings.resetSettings();
+            useStudioStore.getState().setLiveDefaults(defaultTracking);
             showNotice('All studio preferences reset to defaults.');
           }}
         >
@@ -68,6 +75,7 @@ export const SettingsPage: React.FC = () => {
             Capture & Pose Pipeline
           </h2>
 
+          {mode === 'live' ? <LiveTrackingControls defaultsOnly /> : <>
           <div className="flex items-center justify-between gap-4">
             <label htmlFor="set-cam" className="text-[var(--mf-text-muted)]">
               Camera Source ID
@@ -172,6 +180,7 @@ export const SettingsPage: React.FC = () => {
               onCheckedChange={(v) => settings.updateSetting('mirrorDisplay', v)}
             />
           </div>
+          </>}
         </section>
 
         {/* Appearance, Backend & Privacy */}
@@ -239,8 +248,21 @@ export const SettingsPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <input
                 type="url"
-                value={settings.backendUrl}
-                onChange={(e) => settings.updateSetting('backendUrl', e.target.value)}
+                key={settings.backendUrl}
+                defaultValue={settings.backendUrl}
+                disabled={backendLocked}
+                onBlur={(e) => {
+                  try {
+                    const origin = backendEndpoint(e.target.value.trim(), '/').origin;
+                    if (origin !== settings.backendUrl) {
+                      useStudioStore.setState({ backendStatus: 'disconnected', liveHealth: null, liveSnapshot: null, availableDevices: [] });
+                      settings.updateSetting('backendUrl', origin);
+                    }
+                  } catch (error) {
+                    e.target.value = settings.backendUrl;
+                    showNotice(error instanceof Error ? error.message : 'Invalid backend origin.', true);
+                  }
+                }}
                 aria-label="Backend URL"
                 className="h-8 flex-1 rounded border border-[var(--mf-border)] bg-[var(--mf-bg)] px-2.5 font-mono-tabular text-xs"
               />

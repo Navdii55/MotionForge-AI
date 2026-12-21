@@ -1,4 +1,5 @@
 import type { BoneName, PoseLandmark, QuaternionTuple } from './motion';
+import type { WorkerState } from './tracking';
 
 export interface ApiError {
   code: string;
@@ -9,8 +10,18 @@ export interface ApiError {
 export interface HealthResponse {
   status: 'ok' | 'degraded';
   version: string;
+  engine?: {
+    available: boolean; streaming_ready: boolean; worker_state: WorkerState;
+    models: Record<'lite' | 'full' | 'heavy' | 'hands', boolean>;
+    transports: string[]; pose_versions: number[]; features: string[];
+  };
   capabilities: {
     webcam: boolean;
+    camera_discovery?: boolean;
+    canonical_skeleton?: boolean;
+    stabilized_skeleton?: boolean;
+    tracking_config?: boolean;
+    live_metrics?: boolean;
     video_upload: boolean;
     pose_landmarker: boolean;
     hand_landmarker: boolean;
