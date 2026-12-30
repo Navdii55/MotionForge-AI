@@ -18,6 +18,7 @@ export interface CalibrationOffset {
 export interface StudioState {
   activePage: AppPage;
   mode: StudioMode;
+  avatarMode: boolean;
   backendStatus: BackendStatus;
   backendVersion: string | null;
   backendCapabilities: HealthResponse['capabilities'] | null;
@@ -94,6 +95,7 @@ export interface StudioState {
   // Actions
   setPage: (page: AppPage) => void;
   setMode: (mode: StudioMode) => Promise<void>;
+  setAvatarMode: (enabled: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setRightPanelOpen: (open: boolean) => void;
   setTimelineExpanded: (expanded: boolean) => void;
@@ -180,6 +182,7 @@ export function canCaptureLive(state: StudioState): boolean {
 export const useStudioStore = create<StudioState>((set, get) => ({
   activePage: 'live-capture',
   mode: 'preview',
+  avatarMode: false,
   backendStatus: 'disconnected',
   backendVersion: null,
   backendCapabilities: null,
@@ -236,6 +239,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   previewCapturedFrames: [],
 
   setPage: (page) => set({ activePage: page, fullscreenTarget: 'none' }),
+  setAvatarMode: (enabled) => set({ avatarMode: enabled, activePage: 'avatar-studio', fullscreenTarget: 'none' }),
 
   setMode: async (mode) => {
     const state = get();

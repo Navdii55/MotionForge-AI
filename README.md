@@ -402,6 +402,14 @@ npm run build
 
 Use the Phase 5 startup commands above. In **Live Capture**, switch between Performance and Quality with **Restart with settings**. Toggle both camera overlays off for a clean feed, then back on to check matching landmark overlays. Open **Motion Analytics** and check the queue and latency readings. Leave the frame, re-enter, and stop capture to verify recovery and release.
 
+## Phase 6.1 Avatar Mode
+
+Choose **Avatar Mode** in the top bar to open the bundled Quaternius Superhero Male rig. The studio uses the asset's neutral rest pose. Use the camera view selector or drag to orbit, zoom or pan. **Reset Camera** restores the perspective view. **Rig Overlay** draws the skin's actual bone hierarchy. Select a mapped body bone to inspect its rig joint, actual parent, source landmark anchor, and parent-local rest rotation. **Exit Avatar Mode** returns to the existing Avatar Studio view and keeps the current capture session.
+
+The asset is a 2 MB skinned GLB licensed under CC0 1.0. It has 65 skin joints and maps all 21 body roles, including the pelvis, spine, chest, neck, head, clavicles, arm segments, wrists, leg segments, feet and toes. The map uses anatomical MediaPipe IDs. Pelvis and shoulder centers average IDs 23/24 and 11/12 respectively. Spine and chest anchors interpolate one third and two thirds of the way between those centers. Missing endpoints yield unavailable anchors. [Asset source and license](src/assets/avatars/SOURCE.md)
+
+At load, the studio captures each mapped joint's rest translation and parent-local quaternion in xyzw order. It checks actual skin membership and ancestry, including intervening bones. The rig reference uses pelvis as the origin, anatomical right-to-left hips for the lateral axis, pelvis-to-neck for up, and lateral × up for forward. The orthonormal right-handed basis gives a proper rotation from `RH_Y_UP_HIP_RELATIVE` into the rig. Apply it to a canonical meter-space point and add the rig pelvis position. Preview mirroring never enters this conversion. Grounding and scaling the displayed model to 1.8 m are viewport transforms. Joint twist and the operator's neutral-pose alignment are deferred to the retargeting stage.
+
 ## Operating Modes
 
 1. **Preview Mode**

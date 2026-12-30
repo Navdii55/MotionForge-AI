@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Slider } from '@/src/components/ui/slider';
 import { Switch } from '@/src/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/src/components/ui/tabs';
+import { AvatarFoundation } from '@/src/studio/AvatarFoundation';
 
 const MATERIAL_SWATCHES = [
   { label: 'Graphite', hex: '#3A3A3D' },
@@ -23,6 +24,11 @@ const MATERIAL_SWATCHES = [
 ];
 
 export const AvatarStudioPage: React.FC = () => {
+  const avatarMode = useStudioStore((s) => s.avatarMode);
+  return avatarMode ? <AvatarFoundation /> : <PreviewAvatarStudio />;
+};
+
+const PreviewAvatarStudio: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
   const calibrationAvailable = useStudioStore((s) => hasLiveCapability(s, 'calibration'));
   const liveCaptureActive = useStudioStore((s) => s.liveCaptureActive);

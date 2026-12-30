@@ -18,6 +18,7 @@ interface StudioCanvasProps {
   lightIntensity?: number;
   drivePlayback?: boolean;
   liveSkeleton?: boolean;
+  onDemand?: boolean;
   className?: string;
 }
 
@@ -196,6 +197,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   lightIntensity = 1.0,
   drivePlayback = false,
   liveSkeleton = false,
+  onDemand = false,
   className = '',
 }) => {
   const theme = useSettingsStore((s) => s.theme);
@@ -216,7 +218,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   return (
     <div className={`relative h-full w-full overflow-hidden ${className}`}>
       <Canvas
-        frameloop={liveSkeleton ? 'demand' : 'always'}
+        frameloop={liveSkeleton || onDemand ? 'demand' : 'always'}
         shadows={!isSoftwareGl && !liveSkeleton}
         dpr={isSoftwareGl ? 1 : [1, 2]}
         camera={{ position: [2.15, 1.45, 2.55], fov: 42, near: 0.05, far: 40 }}

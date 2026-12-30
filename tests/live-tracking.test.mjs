@@ -221,6 +221,25 @@ test('analytics retains a bounded rolling window', () => {
   assert.equal(samples[0].seq, 40);
 });
 
+test('Avatar Mode changes the workspace view without touching capture ownership', () => {
+  const store = useStudioStore;
+  const previous = store.getState();
+  try {
+    store.setState({ mode: 'live', liveCaptureActive: true, liveSessionId: session, liveConnection: 'connected' });
+    store.getState().setAvatarMode(true);
+    assert.equal(store.getState().activePage, 'avatar-studio');
+    assert.equal(store.getState().avatarMode, true);
+    store.getState().setAvatarMode(false);
+    assert.equal(store.getState().avatarMode, false);
+    assert.equal(store.getState().mode, 'live');
+    assert.equal(store.getState().liveSessionId, session);
+    assert.equal(store.getState().liveConnection, 'connected');
+    assert.equal(store.getState().liveCaptureActive, true);
+  } finally {
+    store.setState(previous, true);
+  }
+});
+
 test('MJPEG mount uses the selected session and unmount aborts the image request', () => {
   const client = new MotionForgeApiClient('http://127.0.0.1:8000');
   const image = { src: '', removeAttribute: (key) => { assert.equal(key, 'src'); image.src = ''; } };

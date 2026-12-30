@@ -12,7 +12,8 @@ Each phase requires tests, a concise change summary, actual results and user app
 | 4 | FastAPI tracking session, shared camera worker, versioned WebSocket poses and MJPEG diagnostic | API contract tests, bounded queues, genuine inference and multi-client transport checks, disconnect, shutdown and camera release |
 | 5 | Connect the approved frontend to the shared Python camera session and v2 pose stream | Live MJPEG, body and finger geometry, stabilization, calibration and analytics, with Preview isolation and camera release checked |
 | 5.1 | Separate preview encoding from inference and reduce Live transport/rendering overhead | Matched-input latency benchmarks, bounded queues under load, preset switching, tracking recovery and camera cleanup |
-| 6 | Avatar retargeting | One licensed rig, calibration, arms/squats/kicks replay, no obvious inversion |
+| 6.1 | Avatar foundation | One licensed skinned rig, verified body mapping, rest reference and studio inspection |
+| 6.2 | Avatar retargeting | Calibrated arms, squats and kicks replay with consistent anatomical sides |
 | 7 | Integrate hand tracking and add face tracking | Canonical finger mapping and supported face blendshapes, independent toggles and confidence |
 | 8 | Recording/library/editor | Save/reopen, timestamp playback, trim/loop, restart persistence |
 | 9 | Export | JSON schema validation, BVH Blender round-trip; GLB/FBX optional until verified |

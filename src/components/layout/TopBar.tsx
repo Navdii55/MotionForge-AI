@@ -21,6 +21,8 @@ export const TopBar: React.FC = () => {
   const mode = useStudioStore((s) => s.mode);
   const backendStatus = useStudioStore((s) => s.backendStatus);
   const setMode = useStudioStore((s) => s.setMode);
+  const avatarModeOpen = useStudioStore((s) => s.activePage === 'avatar-studio' && s.avatarMode);
+  const setAvatarMode = useStudioStore((s) => s.setAvatarMode);
   const setPage = useStudioStore((s) => s.setPage);
   const checkBackendHealth = useStudioStore((s) => s.checkBackendHealth);
 
@@ -112,6 +114,17 @@ export const TopBar: React.FC = () => {
             Live AI
           </button>
         </div>
+        <button
+          type="button"
+          aria-pressed={avatarModeOpen}
+          onClick={() => setAvatarMode(!avatarModeOpen)}
+          className={cn(
+            'rounded-md border border-[var(--mf-border)] px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF642E]',
+            avatarModeOpen ? 'bg-[#FF642E] text-white' : 'text-[var(--mf-text-muted)] hover:text-[var(--mf-text)]',
+          )}
+        >
+          Avatar Mode
+        </button>
       </div>
 
       {/* Right: Backend Connection Status, Theme, Fullscreen, Settings */}
