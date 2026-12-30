@@ -367,6 +367,41 @@ The physical webcam delivered MJPEG at 640×480 in Performance with 3.37 process
 
 The separate user-reported Phase 4 Quality diagnostic reached 26.19 processed FPS at 1280×720 with 300/300 frames detecting a body, 17 drops and 35.678 ms capture-to-skeleton processing. Each hand individually reached 21 landmarks. That diagnostic did not establish simultaneous valid full-body and two-hand throughput. The Phase 5 prerecorded fixture exercised simultaneous reconstruction and calibration rejection. Mocked neutral-pose tests exercised successful calibration.
 
+## Phase 5.1 Live latency
+
+The camera and each stream subscriber have one waiting slot. An incoming frame replaces the waiting frame when a consumer falls behind. The worker drops camera frames that have waited more than 250 ms and skips transport packets over 500 ms old. These ages start when the camera driver delivers the frame.
+
+One background encoder serves all MJPEG viewers. Clean preview frames come directly from capture at the configured preview rate. With either overlay enabled, each JPEG uses its matching inference frame. The encoder keeps one job in flight and never builds a waiting JPEG queue. The browser negotiates compact v2 through health and requests raw coordinates separately for joint inspection. Full v1 and v2 are still available.
+
+Performance uses the existing Lite model and a nominal 640×480 camera input. With adaptive inference enabled, sustained processing pressure can step the body input long edge from 640 to 608 or 576 pixels. The hand scheduler limits additional skipping to aim for four passes per second when the processed rate and configured interval permit. Confidence loss restores the nominal body size. A brief hand observation gap can preserve the filter state for 220 ms if the body wrist remains valid. Missing hands stay hidden. Quality retains its Full model, 1280×720 default input, and existing hand cadence and stabilization behavior. Confirm **Restart with settings** to switch presets while the app stays open.
+
+Live Motion Analytics shows camera, inference, WebSocket, and visible render FPS, body input size, queue depth, capture drops, stream replacements, inference and delivery timing, CPU usage, and mean body landmark confidence. Capture delivery to skeleton, JPEG readiness, and WebSocket send are server-side intervals. Sensor exposure, browser presentation, and GPU utilization are outside these measurements. The Windows app keeps MediaPipe CPU inference. [MediaPipe Python delegate support](https://developers.google.com/edge/api/mediapipe/python/mp/tasks/BaseOptions)
+
+### Phase 5.1 matched-input benchmark
+
+Windows smoke test with a paced 30 FPS full-body fixture, hands enabled, and one compact pose client and one annotated MJPEG client after the change. Baseline used the full v2 pose stream. Each preset used the same input pixels and model before and after, with adaptive inference off. Stage times are medians unless p95 is shown.
+
+| Preset and input | Processed FPS before → after | Capture-to-skeleton median / p95 ms before → after | JSON median ms before → after | Median pose bytes before → after | Capture drops before → after |
+|---|---:|---:|---:|---:|---:|
+| Performance, 640×480 | 13.12 → 13.60 | 69.70 / 156.18 → 68.03 / 153.72 | 2.76 → 1.28 | 25,713 → 19,387 | 139 → 131 |
+| Quality, 1280×720 | 6.47 → 7.12 | 157.91 / 219.35 → 153.62 / 209.97 | 3.57 → 1.83 | 36,891 → 30,566 | 186 → 179 |
+
+The measured interval was eight seconds per run after warm-up. An earlier post-change run reached 13.62 and 7.11 processed FPS, respectively. Body and hand inference remained the largest costs. Final median body / hand inference was 36.45 / 72.10 ms in Performance and 52.97 / 74.14 ms in Quality. Process CPU increased from about 107% to 122% of one logical core in Performance and from 108% to 114% in Quality. Both presets reached 33 valid canonical body landmarks. The Performance sample contained simultaneous hand detections. The padded Quality fixture did not produce simultaneous hand detections in either run. A one-thread OpenCV trial improved Performance’s short sample and worsened Quality’s timing, so the app retains OpenCV’s existing thread setting.
+
+In a separate 90-second adaptive Performance run, the camera queue stayed at 0–1 waiting frames and the sampled stream queue stayed at zero. The browser-compatible socket received 1,415 ordered poses, including 425 with both hands. The observed body input long edge reached 608 pixels and hand sampling stayed every third processed frame. The test process working set moved from 262.0 to 266.6 MiB and fell to 125.7 MiB after stop. Capture-to-JPEG readiness samples were 43–143 ms with overlays and 2.1–8.5 ms with clean preview, which draws directly from the captured frames. These are stage timings from the same session with a configuration change, without a display latency measurement.
+
+The automated Edge check used Intel UHD graphics. A short fixture sample measured 5.76 received FPS and 6.97 render FPS during demand-driven rendering. It verified both 21-joint hands in Quality on the original fixture, blackout recovery, compact and raw streams, preset restart, and a return to Preview. Short physical DirectShow checks negotiated 640×480, 960×540, and 1280×720 in the browser at 14.42, 14.08, and 6.87 processed FPS respectively. Each ran for 8–9 processed frames before the snapshot. All three stopped cleanly. The webcam samples produced body detections without hands and do not establish full-motion performance on the RTX 2050.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests -q -W error
+.\.venv\Scripts\python.exe -m pip check
+node --test tests/landmarks.test.mjs tests/live-tracking.test.mjs
+npm run lint
+npm run build
+```
+
+Use the Phase 5 startup commands above. In **Live Capture**, switch between Performance and Quality with **Restart with settings**. Toggle both camera overlays off for a clean feed, then back on to check matching landmark overlays. Open **Motion Analytics** and check the queue and latency readings. Leave the frame, re-enter, and stop capture to verify recovery and release.
+
 ## Operating Modes
 
 1. **Preview Mode**

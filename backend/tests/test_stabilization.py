@@ -126,6 +126,18 @@ def test_hand_skip_never_displays_stale_hand_and_observed_loss_restarts_it():
     assert stabilizer.apply(stale).filtered.left_hand is None
 
 
+def test_performance_hand_recovery_preserves_filter_state_only_for_a_brief_gap():
+    current = reconstruct(pose(left=hand("left")))
+    empty = replace(current, left_hand=None)
+    stabilizer = Stabilizer(hand_recovery_ms=220)
+    stabilizer.apply(_at(current, 1, 0))
+    assert stabilizer.apply(_at(empty, 2, 90)).filtered.left_hand is None
+    assert stabilizer.hands["left"].last_ms == 0
+    assert stabilizer.apply(_at(current, 3, 180)).filtered.left_hand is not None
+    assert stabilizer.apply(_at(empty, 4, 415)).filtered.left_hand is None
+    assert stabilizer.hands["left"].last_ms is None
+
+
 def test_partial_then_full_tracking_loss_discards_filter_history():
     first = reconstruct(pose(left=hand("left")))
     partial = reconstruct(pose(tuple(point for point in body() if point.id != 15), left=hand("left")))

@@ -46,6 +46,7 @@ class PoseMetrics:
     hand_ms: float | None = None
     processing_ms: float | None = None
     hand_every: int | None = None
+    body_input_edge: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

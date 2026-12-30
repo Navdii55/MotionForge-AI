@@ -130,11 +130,12 @@ def _constrain(points, edges, reference, eligible):
 
 
 class Stabilizer:
-    def __init__(self, preset="balanced", *, bones=False, body_overrides=None, finger_overrides=None):
+    def __init__(self, preset="balanced", *, bones=False, body_overrides=None, finger_overrides=None, hand_recovery_ms=0):
         self.bones = bones
         self.calibration: NeutralCalibration | None = None
         self._body_overrides = body_overrides or {}
         self._finger_overrides = finger_overrides or {}
+        self.hand_recovery_ms = hand_recovery_ms
         self.set_preset(preset)
 
     def set_preset(self, preset: str) -> None:
@@ -174,7 +175,8 @@ class Stabilizer:
         bank = self.hands[side]
         wrist = body.get(15 if side == "left" else 16)
         if hand is None:
-            if wrist is None or raw.inference.hand_ms is not None:
+            recoverable = bank.last_ms is not None and 0 < raw.t_ms - bank.last_ms <= self.hand_recovery_ms
+            if wrist is None or (raw.inference.hand_ms is not None and not recoverable):
                 bank.reset()
             return None, 0., 0
         if (hand.seq, hand.t_ms, hand.side, hand.wrist_id) != (raw.seq, raw.t_ms, side, 15 if side == "left" else 16):

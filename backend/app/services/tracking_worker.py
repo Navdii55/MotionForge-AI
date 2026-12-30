@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -58,6 +59,9 @@ class Session:
     actual_height: int | None = None
     metrics: dict = field(default_factory=dict)
     ended: float | None = None
+    jpeg_ms: float | None = None
+    preview_age_ms: float | None = None
+    preview_errors: int = 0
 
     @property
     def model(self) -> str:
@@ -117,8 +121,14 @@ class TrackingWorker:
 
     def _metrics(self, session: Session) -> dict:
         ws, preview, sent, size = self.hub.counts(session.id)
+        queue_depth, replacements, delivery_age = self.hub.queue_metrics(session.id)
+        capture_depth, expired = session.source.queue_metrics() if isinstance(session.source, LatestFrames) else (0, 0)
         elapsed = max((session.ended or perf_counter()) - session.clock, .001)
         return {**session.metrics, "websocket_clients": ws, "preview_clients": preview,
+                "capture_queue_depth": capture_depth, "expired_camera_frames": expired,
+                "stream_queue_depth": queue_depth, "stream_replacements": replacements,
+                "pose_delivery_age_ms": delivery_age,
+                "jpeg_ms": session.jpeg_ms, "preview_age_ms": session.preview_age_ms, "preview_encoding_errors": session.preview_errors,
                 "ws_frames_sent": sent, "ws_frames_per_second": round(sent / elapsed, 2),
                 "ws_bytes_per_second": round(size / elapsed, 2)}
 
@@ -247,12 +257,32 @@ class TrackingWorker:
         staged = s.config
         preset = PRESETS[staged.preset]
         stats = RunMetrics()
-        encode_ms = jpeg_ms = None
+        encode_ms = None
         last_preview = float("-inf")
+        preview_job = None
         last_seq = last_ms = -1
+
+        def queue_preview(frame, pose=None):
+            nonlocal last_preview, preview_job
+            if "preview" not in self.hub.streams(s.id):
+                return
+            with self._lock:
+                cfg = s.config
+                # Clean JPEGs follow capture, while overlays stay paired with their inference frame.
+                overlays = cfg.preview.body_overlay or cfg.preview.hand_overlay
+                now = perf_counter()
+                if (overlays != (pose is not None) or s.stop.is_set() or self._state != "RUNNING"
+                        or now - last_preview < 1 / cfg.preview.fps
+                        or (preview_job is not None and not preview_job.done())):
+                    return
+                last_preview = now
+                preview_job = preview_encoder.submit(self._encode_preview, s, s.revision, frame, pose, cfg)
+
         try:
-            with open_latest_camera(staged.camera_index, staged.width or preset.width, staged.height or preset.height,
-                                    backend=CAMERA_BACKENDS[staged.camera_backend], target_fps=staged.target_fps) as frames:
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="motionforge-jpeg") as preview_encoder, open_latest_camera(
+                staged.camera_index, staged.width or preset.width, staged.height or preset.height,
+                backend=CAMERA_BACKENDS[staged.camera_backend], target_fps=staged.target_fps, on_frame=queue_preview,
+            ) as frames:
                 with self._lock:
                     s.source = frames
                     if s.stop.is_set():
@@ -260,13 +290,15 @@ class TrackingWorker:
                 while not s.stop.is_set():
                     with self._lock:
                         epoch = s.reset_epoch
-                        stabilizer = Stabilizer(s.config.smoothing, bones=s.config.bone_stabilization)
+                        stabilizer = Stabilizer(s.config.smoothing, bones=s.config.bone_stabilization,
+                                                hand_recovery_ms=220 if staged.preset == "performance" else 0)
                     with closing(track_frames(
                         frames, live=True, model=pose_model_path(s.model), hand_model=DEFAULT_HAND_MODEL if staged.hands else None,
                         hand_every=staged.hand_every or preset.hand_every, body_size=preset.body_size, hand_size=preset.hand_size,
                         adaptive_target=staged.adaptive_target_fps if staged.adaptive else None,
                         detection_confidence=staged.detection_confidence, presence_confidence=staged.presence_confidence,
                         tracking_confidence=staged.tracking_confidence, landmark_confidence=staged.landmark_confidence,
+                        adaptive_body_floor=576 if staged.preset == "performance" else None,
                     )) as poses:
                         for frame, pose in poses:
                             with self._lock:
@@ -290,19 +322,13 @@ class TrackingWorker:
                             motion = stabilizer.apply(raw)
                             now = perf_counter()
                             stats.add(frame, pose, raw, motion=motion)
-                            metrics = self._sample(stats, frame, pose, motion, now, encode_ms, jpeg_ms)
+                            metrics = self._sample(stats, frame, pose, motion, now, encode_ms, s.jpeg_ms, s.preview_age_ms)
                             streams = self.hub.streams(s.id)
                             packets = {}
                             if streams - {"preview"}:
                                 tick = perf_counter()
                                 packets.update(encode_pose(streams, s.id, motion, stabilizer.calibration is not None, metrics))
                                 encode_ms = metrics["serialization_ms"] = (perf_counter() - tick) * 1000
-                            if "preview" in streams and now - last_preview >= 1 / cfg.preview.fps:
-                                last_preview = now
-                                tick = perf_counter()
-                                packets["preview"] = encode_preview(frame, pose, cfg.preview, cfg.landmark_confidence)
-                                jpeg_ms = metrics["jpeg_ms"] = (perf_counter() - tick) * 1000
-
                             with self._lock:
                                 if s.stop.is_set() or s.reset_epoch != epoch:
                                     break
@@ -314,7 +340,10 @@ class TrackingWorker:
                                 s.raw, s.raw_seen, s.metrics = raw, frame.captured_at or now, metrics
                                 if auto is not None:
                                     self._set_calibration(s, raw, auto)
-                                self.hub.publish({kind: Packet(s.id, revision, frame.seq, frame.t_ms, data) for kind, data in packets.items()})
+                                self.hub.publish({kind: Packet(s.id, revision, frame.seq, frame.t_ms, data, frame.captured_at)
+                                                  for kind, data in packets.items()})
+                                if "preview" in streams:
+                                    queue_preview(frame, pose)
                     with self._lock:
                         if not s.stop.is_set() and s.reset_epoch == epoch:
                             raise CameraError("Camera stream ended unexpectedly.")
@@ -338,7 +367,9 @@ class TrackingWorker:
                 self.hub.wake(s.id, s.revision)
 
     @staticmethod
-    def _sample(stats, frame, pose, motion, now, encode_ms, jpeg_ms) -> dict:
+    def _sample(stats, frame, pose, motion, now, encode_ms, jpeg_ms, preview_age) -> dict:
+        confidence = [min(p.visibility, p.presence) for p in pose.landmarks
+                      if p.visibility is not None and p.presence is not None]
         return {
             "frame_count": stats.count, "seq": frame.seq, "t_ms": frame.t_ms, "capture_fps": stats.capture_fps,
             "processed_fps": stats.processed_fps, "dropped_frames": stats.dropped, "cpu_percent": stats.cpu_percent,
@@ -346,7 +377,28 @@ class TrackingWorker:
             "two_hands_detected_frames": stats.two_hands,
             "camera_read_ms": frame.acquisition_ms, "body_inference_ms": pose.metrics.inference_ms,
             "hand_inference_ms": pose.metrics.hand_ms, "hand_every": pose.metrics.hand_every,
+            "body_input_edge_px": pose.metrics.body_input_edge,
+            "tracking_confidence_avg": sum(confidence) / len(confidence) if confidence else None,
             "reconstruction_ms": motion.raw.reconstruction_ms, "smoothing_ms": motion.filter_ms,
-            "bone_ms": motion.bone_ms, "serialization_ms": encode_ms, "jpeg_ms": jpeg_ms,
+            "bone_ms": motion.bone_ms, "serialization_ms": encode_ms, "jpeg_ms": jpeg_ms, "preview_age_ms": preview_age,
             "capture_to_skeleton_ms": (now - frame.captured_at) * 1000 if frame.captured_at is not None else None,
         }
+
+    def _encode_preview(self, s, revision, frame, pose, cfg):
+        start = perf_counter()
+        try:
+            encoded = encode_preview(frame, pose, cfg.preview, cfg.landmark_confidence)
+        except Exception as exc:
+            with self._lock:
+                if not s.preview_errors:
+                    LOG.warning("Preview encoding failed (%s).", type(exc).__name__)
+                s.preview_errors += 1
+            return
+        now = perf_counter()
+        packet = Packet(s.id, revision, frame.seq, frame.t_ms, encoded, frame.captured_at)
+        with self._lock:
+            if s.stop.is_set() or revision != s.revision or not packet.fresh():
+                return
+            s.jpeg_ms = (now - start) * 1000
+            s.preview_age_ms = (now - frame.captured_at) * 1000 if frame.captured_at is not None else None
+            self.hub.publish({"preview": packet})

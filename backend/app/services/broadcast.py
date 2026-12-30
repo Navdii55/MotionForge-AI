@@ -3,9 +3,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Lock
+from time import perf_counter
 from typing import Literal
 
-type Stream = Literal["pose1", "pose2", "pose2_raw", "preview"]
+type Stream = Literal["pose1", "pose2", "pose2_raw", "pose2_compact", "preview"]
 MAX_CLIENTS = 8
 
 
@@ -20,6 +21,10 @@ class Packet:
     seq: int
     t_ms: int
     data: str | bytes | None
+    captured_at: float | None = None
+
+    def fresh(self) -> bool:
+        return self.captured_at is None or perf_counter() - self.captured_at < .5
 
 
 class Broadcast:
@@ -33,6 +38,8 @@ class Broadcast:
         self._scheduled = False
         self._delivery_session = None
         self._sent = self._bytes = 0
+        self._replacements = 0
+        self._delivery_age_ms = None
 
     @contextmanager
     def subscribe(self, session_id: str, stream: Stream) -> Iterator[asyncio.Queue[Packet]]:
@@ -55,6 +62,8 @@ class Broadcast:
         if not packets:
             return
         with self._lock:
+            self._replacements += sum(key in self._pending and packet.session_id == self._delivery_session
+                                      for key, packet in packets.items())
             self._pending.update(packets)
             if not self._scheduled:
                 self._scheduled = True
@@ -73,12 +82,23 @@ class Broadcast:
             if packet is not None and packet.session_id == session_id:
                 if queue.full():
                     queue.get_nowait()
+                    with self._lock:
+                        if packet.session_id == self._delivery_session:
+                            self._replacements += 1
                 queue.put_nowait(packet)
 
     def start_counting(self, session_id: str) -> None:
         with self._lock:
             self._delivery_session = session_id
             self._sent = self._bytes = 0
+            self._replacements = 0
+            self._delivery_age_ms = None
+
+    def queue_metrics(self, session_id: str) -> tuple[int, int, float | None]:
+        with self._lock:
+            return (max((q.qsize() for q, (sid, _) in self._clients.items() if sid == session_id), default=0),
+                    self._replacements if session_id == self._delivery_session else 0,
+                    self._delivery_age_ms if session_id == self._delivery_session else None)
 
     def sent_pose(self, packet: Packet) -> None:
         with self._lock:
@@ -86,6 +106,8 @@ class Broadcast:
                 self._sent += 1
                 # Pose JSON is ASCII (json.dumps uses ensure_ascii by default).
                 self._bytes += len(packet.data)
+                if packet.captured_at is not None:
+                    self._delivery_age_ms = (perf_counter() - packet.captured_at) * 1000
 
     def counts(self, session_id: str) -> tuple[int, int, int, int]:
         with self._lock:

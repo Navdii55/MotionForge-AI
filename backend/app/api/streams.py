@@ -22,11 +22,14 @@ class PoseOptions(Settings):
     session_id: UUID
     version: Annotated[int, Field(ge=1, le=2)] = 1
     raw: bool = False
+    compact: bool = False
 
     @model_validator(mode="after")
     def raw_requires_version_two(self):
         if self.raw and self.version != 2:
             raise ValueError("Raw coordinates require protocol version 2.")
+        if self.compact and (self.version != 2 or self.raw):
+            raise ValueError("Compact mode requires version 2 without raw coordinates.")
         return self
 
 
@@ -49,7 +52,8 @@ async def pose_stream(socket: WebSocket):
         options = PoseOptions.model_validate(dict(socket.query_params))
         worker.active_stream(options.session_id)
         session_id = str(options.session_id)
-        stream: Stream = "pose1" if options.version == 1 else "pose2_raw" if options.raw else "pose2"
+        stream: Stream = ("pose1" if options.version == 1 else "pose2_raw" if options.raw
+                          else "pose2_compact" if options.compact else "pose2")
         with worker.hub.subscribe(session_id, stream) as queue:
             await socket.accept()
             await asyncio.wait_for(socket.send_json({"type": "status", "session_id": session_id, "state": "starting"}), SEND_DEADLINE)
@@ -71,7 +75,7 @@ async def pose_stream(socket: WebSocket):
                     if packet is None or packet.data is None:
                         await asyncio.wait_for(socket.send_json({"type": "status", "session_id": session_id,
                                                                  "state": tracking or "starting"}), SEND_DEADLINE)
-                    elif packet.revision == revision and packet.seq > last_seq and packet.t_ms > last_ms:
+                    elif packet.fresh() and packet.revision == revision and packet.seq > last_seq and packet.t_ms > last_ms:
                         await asyncio.wait_for(socket.send_text(packet.data), SEND_DEADLINE)
                         worker.hub.sent_pose(packet)
                         last_seq, last_ms = packet.seq, packet.t_ms
@@ -81,7 +85,7 @@ async def pose_stream(socket: WebSocket):
                     await incoming
     except (ValidationError, TrackingError, ClientLimit) as exc:
         if isinstance(exc, ValidationError):
-            code, message, close_code = "INVALID_STREAM_OPTIONS", "Use a session UUID, version 1 or 2, and raw only with version 2.", 1008
+            code, message, close_code = "INVALID_STREAM_OPTIONS", "Use a session UUID and version 1 or 2. Raw and compact each require v2 and cannot be combined.", 1008
         elif isinstance(exc, ClientLimit):
             code, message, close_code = "CLIENT_LIMIT", "The local stream client limit has been reached.", 1013
         else:
@@ -112,7 +116,7 @@ class CameraPreview(StreamingResponse):
             if state not in ("STARTING", "RUNNING"):
                 yield b"--frame--\r\n"
                 return
-            if packet is not None and packet.data is not None and packet.revision == revision and packet.seq > last_seq:
+            if packet is not None and packet.data is not None and packet.fresh() and packet.revision == revision and packet.seq > last_seq:
                 last_seq = packet.seq
                 yield packet.data
 

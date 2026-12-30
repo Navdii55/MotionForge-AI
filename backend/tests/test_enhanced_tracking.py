@@ -13,7 +13,7 @@ from backend.engine.hands import HandAssociator, map_hands
 from backend.engine.overlay import display_point, fit_viewport
 from backend.engine.pose import HandLandmark, HandPose, Landmark
 from backend.engine.presets import PRESETS
-from backend.engine.tracking import _adjust_hand_every, inference_image, track_frames
+from backend.engine.tracking import _adjust_body_size, _adjust_hand_every, inference_image, track_frames
 
 
 def hand_result(*hands):
@@ -160,6 +160,34 @@ def test_preset_configuration_and_adaptive_bounds():
     assert _adjust_hand_every(3, 3, 18, 24) == 4
     assert _adjust_hand_every(8, 3, 18, 24) == 8
     assert _adjust_hand_every(4, 3, 30, 24) == 3
+    assert _adjust_hand_every(5, 3, 14, 24, maximum=3) == 3
+    assert _adjust_hand_every(6, 6, 14, 24, maximum=3) == 6
+    assert [_adjust_body_size(size, 640, 576, True) for size in (640, 608, 576)] == [608, 576, 576]
+    assert _adjust_body_size(608, 640, 576, False) == 640
+
+
+def test_capture_drops_expired_frames_and_propagates_disconnection():
+    from time import perf_counter
+
+    frames = LatestFrames()
+    old = CaptureFrame(0, 0, np.zeros((8, 8, 3), np.uint8), perf_counter() - 1)
+    frames.offer(old)
+    assert frames.queue_metrics() == (1, 0)
+    frames.close(capture.CameraError("Disconnected"))
+    with pytest.raises(capture.CameraError, match="Disconnected"):
+        next(frames)
+    assert frames.queue_metrics() == (0, 1)
+
+
+def test_reused_color_buffer_does_not_mutate_an_inflight_image():
+    scratch = {}
+    black = CaptureFrame(0, 0, np.zeros((8, 8, 3), np.uint8))
+    white = CaptureFrame(1, 33, np.full_like(black.bgr, 255))
+    first = inference_image(black, 4, scratch)
+    original_buffer = scratch["rgb"]
+    second = inference_image(white, 4, scratch)
+    assert original_buffer is scratch["rgb"]
+    assert first.numpy_view().max() == 0 and second.numpy_view().min() == 255
 
 
 def test_reset_keeps_camera_and_preset_switch_closes_it_before_reopening(monkeypatch):

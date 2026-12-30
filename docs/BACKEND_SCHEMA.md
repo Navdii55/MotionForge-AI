@@ -58,6 +58,8 @@ The older capture routes adapt the same worker. Legacy RUNNING state is `active`
 
 ## WebSocket pose stream
 
+When health advertises `compact_pose`, `&version=2&compact=true` omits the redundant v1 `landmarks` and `rotations` fields and retains the v2 geometry and metrics. Compact and raw are separate options. Normal v1 and v2 replies retain their existing fields.
+
 Use `/ws/pose?session_id=UUID`. Version 1 is the default. Use `&version=2` for the extended payload or `&version=2&raw=true` for raw MediaPipe coordinates as well. The read-only server emits `status`, `error`, and `pose` messages. Status messages follow connection and idle heartbeats and report values such as `starting`, `tracked`, `low_confidence`, `no_person`, `stale`, or `stopped`. Errors carry a machine-readable code and message. Reconnect using the currently active session ID. Example abbreviated v1 pose:
 ```json
 {"type":"pose","schema_version":1,"session_id":"uuid","seq":42,"t_ms":1400,"tracking":"tracked","source":"live","coordinate_system":"RH_Y_UP_HIP_RELATIVE","landmarks":[{"id":11,"image":[0.4,0.3,0.0],"world":[-0.2,0.5,0.1],"confidence":0.95,"valid":true}],"rotations":{},"metrics":{"inference_ms":25}}
@@ -72,6 +74,8 @@ V2 retains the v1 fields and adds the following.
 - Body `bones`, `centers`, `angles_deg`, `calibration`, `smoothing` and expanded `metrics` describe the emitted view. Directions and angles are estimates derived from reconstructed geometry. `raw=true` also includes `raw.body` and `raw.hands` with each model's original image and world coordinates. Raw body and raw hand world origins differ.
 
 ## MJPEG preview
+
+Clean preview samples directly from capture. With overlays enabled, a JPEG uses the matching inference frame and observations. One background encoder serves all viewers, and it drops work while busy. The same frame age limit applies to both transports. Queue depth and replacements are available in tracking metrics.
 
 `GET /api/capture/{session_id}/preview` sends `multipart/x-mixed-replace; boundary=frame`. Each part carries `Content-Type: image/jpeg`, `Content-Length`, `X-Frame-Id`, and `X-Timestamp-Ms`. The worker uses one aspect-preserving preview configuration and encodes frames while viewers are connected. The optional image-space overlays come from the same capture sample as reconstruction.
 

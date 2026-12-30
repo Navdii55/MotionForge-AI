@@ -15,10 +15,11 @@ from starlette.websockets import WebSocketDisconnect
 
 from backend.app.api.streams import CameraPreview
 from backend.app.main import app
-from backend.app.schemas.tracking import PreviewConfig
+from backend.app.schemas.tracking import PreviewConfig, TrackingConfig
 from backend.app.services import tracking_worker
 from backend.app.services.broadcast import MAX_CLIENTS, Broadcast, ClientLimit, Packet
 from backend.app.services.encoding import encode_pose, encode_preview
+from backend.app.services.tracking_worker import TrackingWorker
 from backend.engine.capture import CameraError, CameraShutdownError, CaptureFrame
 from backend.engine.skeleton import reconstruct
 from backend.engine.stabilization import Stabilizer
@@ -42,7 +43,7 @@ def hardware(monkeypatch):
         rig.opens += 1
         closed = Event()
         try:
-            yield SimpleNamespace(close=lambda **kwargs: closed.set(), closed=closed)
+            yield SimpleNamespace(close=lambda **kwargs: closed.set(), closed=closed, on_frame=kwargs["on_frame"])
         finally:
             rig.release_gate.wait(2)
             rig.releases += 1
@@ -63,7 +64,9 @@ def hardware(monkeypatch):
                               left=hand("left", seq, timestamp) if have_hands else None,
                               right=hand("right", seq, timestamp) if have_hands else None,
                               tracking="no_person" if rig.lost else "tracked")
-                yield CaptureFrame(seq, timestamp, image, perf_counter()), replace(
+                frame = CaptureFrame(seq, timestamp, image, perf_counter())
+                source.on_frame(frame)
+                yield frame, replace(
                     result, seq=seq, t_ms=timestamp, source="webcam")
         finally:
             rig.graph_releases += 1
@@ -126,6 +129,81 @@ def test_concurrent_start_repeated_stop_and_reopen(hardware):
         assert start(http) != winning["session_id"]
         until(http, lambda status: status["state"] == "RUNNING")
     assert hardware.opens == hardware.releases == hardware.graph_releases == 2
+
+
+def test_switching_presets_releases_worker_and_preserves_quality_inputs(hardware):
+    with client() as http:
+        first = start(http, preset="performance", hands=True)
+        low = until(http, lambda s: s["state"] == "RUNNING")
+        assert low["active_pose_model"] == "lite" and low["camera"]["requested_width"] == 640
+        assert http.patch("/api/tracking/config", json={"preset": "quality"}).status_code == 409
+        http.post("/api/tracking/stop", json={"session_id": first})
+        until(http, lambda s: s["state"] == "IDLE")
+        second = start(http, preset="quality", hands=True)
+        high = until(http, lambda s: s["state"] == "RUNNING")
+        assert second != first and hardware.opens == 2 and hardware.releases == 1
+        assert high["active_pose_model"] == "full" and high["camera"]["requested_width"] == 1280
+    assert hardware.opens == hardware.releases == hardware.graph_releases == 2
+
+
+def test_slow_preview_cannot_back_up_inference_or_publish_after_stop(hardware, monkeypatch):
+    entered, release = Event(), Event()
+    calls = []
+
+    def slow_encode(frame, pose, *args):
+        calls.append(frame.seq)
+        entered.set()
+        assert release.wait(3)
+        return b"JPEG"
+
+    monkeypatch.setattr(tracking_worker, "encode_preview", slow_encode)
+
+    async def check():
+        hub = Broadcast(asyncio.get_running_loop())
+        worker = TrackingWorker(hub, (0,))
+        session_id = uuid4()
+        with hub.subscribe(str(session_id), "preview") as queue:
+            try:
+                worker.start(TrackingConfig(preview=PreviewConfig(body_overlay=True, fps=30)), session_id)
+                assert await asyncio.to_thread(entered.wait, 2)
+                count = worker.status()["frame_count"]
+                for _ in range(40):
+                    if worker.status()["frame_count"] >= count + 4:
+                        break
+                    await asyncio.sleep(.02)
+                assert worker.status()["frame_count"] >= count + 4 and len(calls) == 1
+                worker.stop(session_id)
+                assert (await asyncio.wait_for(queue.get(), 2)).data is None
+            finally:
+                release.set()
+                await asyncio.to_thread(worker.shutdown)
+            assert queue.empty() or queue.get_nowait().data is None
+        assert hardware.opens == hardware.releases == 1
+
+    asyncio.run(check())
+
+
+def test_clean_preview_uses_capture_and_compact_mode_keeps_v2_geometry(hardware):
+    async def check():
+        hub = Broadcast(asyncio.get_running_loop())
+        worker = TrackingWorker(hub, (0,))
+        session_id = uuid4()
+        with hub.subscribe(str(session_id), "preview") as queue:
+            try:
+                worker.start(TrackingConfig(), session_id)
+                result = await asyncio.wait_for(queue.get(), 2)
+                assert result.data.startswith(b"--frame\r\n") and result.fresh()
+            finally:
+                await asyncio.to_thread(worker.shutdown)
+        assert not Packet(str(session_id), 0, 0, 0, b"stale", perf_counter() - 1).fresh()
+
+    asyncio.run(check())
+    motion = Stabilizer().apply(reconstruct(pose(left=hand("left"), right=hand("right"))))
+    variants = encode_pose({"pose2", "pose2_compact"}, "session", motion, False, {})
+    full, compact = (json.loads(variants[name]) for name in ("pose2", "pose2_compact"))
+    assert full.pop("landmarks")
+    assert full.pop("rotations") == {}
+    assert compact == full and len(variants["pose2_compact"]) < len(variants["pose2"])
 
 
 def test_browser_session_id_does_not_adopt_an_identically_configured_camera(hardware):

@@ -11,8 +11,10 @@ const str = (v: unknown) => typeof v === 'string';
 const oneOf = (values: readonly unknown[]): Check => (v) => values.includes(v);
 const optional = (check: Check): Check => (v) => v === undefined || check(v);
 const nullable = (check: Check): Check => (v) => v === null || check(v);
-const shape = (fields: Record<string, Check>): Check => (v) =>
-  object(v) && Object.entries(fields).every(([key, check]) => check(v[key]));
+const shape = (fields: Record<string, Check>): Check => {
+  const entries = Object.entries(fields);
+  return (v) => object(v) && entries.every(([key, check]) => check(v[key]));
+};
 const list = (check: Check, max: number): Check => (v) => Array.isArray(v) && v.length <= max && v.every(check);
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(v);
 const date: Check = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
@@ -74,14 +76,23 @@ const accepted = shape({ calibrated: bool, timestamp: date, visible_joints: inte
 export const isCalibration = (v: unknown): v is CalibrationResponse => accepted(v);
 
 const pointId = (max: number): Check => (v) => integer(v) && v < max;
-const joints = (max: number, raw = false): Check => (v) => {
+const joints = (max: number, raw = false): Check => {
   const fields = raw ? {} : { valid: bool, canonical: xyz, stabilized: optional(xyz),
     visibility: optional(nullable(score)), presence: optional(nullable(score)), confidence: optional(nullable(score)) };
   const joint = shape({ id: pointId(max), world: xyz, image: xyz, ...fields } as Record<string, Check>);
-  return Array.isArray(v) && v.length <= max && v.every(joint) && new Set(v.map((p) => p.id)).size === v.length;
+  return (v) => {
+    if (!Array.isArray(v) || v.length > max) return false;
+    const seen = new Set<number>();
+    for (const p of v) {
+      if (!joint(p) || seen.has(p.id)) return false;
+      seen.add(p.id);
+    }
+    return true;
+  };
 };
 const bones = (max: number) => {
-  const endpoint: Check = (v) => pointId(max)(v) || (max === 33 && (v === 'hips' || v === 'shoulders'));
+  const isId = pointId(max);
+  const endpoint: Check = (v) => isId(v) || (max === 33 && (v === 'hips' || v === 'shoulders'));
   return list(shape({ parent: endpoint, child: endpoint, direction: xyz, length_m: nullable(finite) }), 128);
 };
 const hand = (wrist: number) => nullable(shape({

@@ -8,7 +8,7 @@ from backend.engine.capture import CaptureFrame
 from backend.engine.geometry import finite
 from backend.engine.overlay import Overlay, draw_overlay
 from backend.engine.pose import PoseFrame
-from backend.engine.skeleton import HandSkeleton, Joint, body_landmarks_v1
+from backend.engine.skeleton import Bone, HandSkeleton, Joint, body_landmarks_v1
 from backend.engine.stabilization import StabilizedFrame
 
 from ..schemas.tracking import PreviewConfig
@@ -26,7 +26,14 @@ def _finite_json(value):
 
 
 def _dump(payload: dict) -> str:
-    return json.dumps(_finite_json(payload), separators=(",", ":"), allow_nan=False)
+    try:
+        return json.dumps(payload, separators=(",", ":"), allow_nan=False)
+    except ValueError:
+        return json.dumps(_finite_json(payload), separators=(",", ":"), allow_nan=False)
+
+
+def _bones(bones: tuple[Bone, ...]) -> list[dict]:
+    return [{"parent": b.parent, "child": b.child, "direction": b.direction, "length_m": b.length_m} for b in bones]
 
 
 def _joints(raw: tuple[Joint, ...], current: tuple[Joint, ...], smoothing: bool) -> list[dict]:
@@ -59,7 +66,7 @@ def _hand(raw: HandSkeleton | None, current: HandSkeleton | None, smoothing: boo
         "palm": asdict(current.palm) if current.palm else None,
         "landmarks": _joints(raw.joints if raw else (), current.joints, smoothing),
         "wrist_relative": {joint.id: finite(joint.wrist_relative) for joint in current.joints},
-        "bones": [asdict(bone) for bone in current.bones],
+        "bones": _bones(current.bones),
         "angles_deg": {name: angle.degrees for name, angle in current.angles.items()},
     }
 
@@ -71,26 +78,28 @@ def _raw(joints: tuple[Joint, ...]) -> list[dict]:
 def encode_pose(streams: set[Stream], session_id: str, motion: StabilizedFrame,
                 calibrated: bool, metrics: dict) -> dict[Stream, str]:
     current, raw = motion.filtered, motion.raw
-    legacy = []
-    for item in body_landmarks_v1(current):
-        if not isfinite(item["confidence"]) or not 0 <= item["confidence"] <= 1:
-            continue
-        world = finite(item["world"])
-        legacy.append({**item, "image": finite(item["image"]), "world": world, "valid": item["valid"] and world is not None})
     payload = {
         "type": "pose", "schema_version": 1, "session_id": session_id, "seq": current.seq, "t_ms": current.t_ms,
         "source": "live", "coordinate_system": current.coordinate_system, "tracking": current.tracking,
-        "landmarks": legacy, "rotations": {}, "metrics": {"inference_ms": current.inference.inference_ms},
+        "metrics": {"inference_ms": current.inference.inference_ms},
     }
+    if streams & {"pose1", "pose2", "pose2_raw"}:
+        legacy = []
+        for item in body_landmarks_v1(current):
+            if not isfinite(item["confidence"]) or not 0 <= item["confidence"] <= 1:
+                continue
+            world = finite(item["world"])
+            legacy.append({**item, "image": finite(item["image"]), "world": world, "valid": item["valid"] and world is not None})
+        payload.update(landmarks=legacy, rotations={})
     output = {}
     if "pose1" in streams and isfinite(current.inference.inference_ms) and current.inference.inference_ms >= 0:
         output["pose1"] = _dump(payload)
-    if "pose2" in streams or "pose2_raw" in streams:
+    if streams & {"pose2", "pose2_raw", "pose2_compact"}:
         smoothing = motion.preset != "off"
         payload.update(
             schema_version=2, frame_id=current.seq, calibration={"calibrated": calibrated},
             smoothing={"preset": motion.preset, "enabled": smoothing, "bone_stabilization": motion.bone_enabled and smoothing},
-            body=_joints(raw.body, current.body, smoothing), bones=[asdict(bone) for bone in current.bones],
+            body=_joints(raw.body, current.body, smoothing), bones=_bones(current.bones),
             centers={"hips": current.hip_center, "shoulders": current.shoulder_center},
             angles_deg={name: angle.degrees for name, angle in current.angles.items()},
             hands={"left": _hand(raw.left_hand, current.left_hand, smoothing),
@@ -105,15 +114,18 @@ def encode_pose(streams: set[Stream], session_id: str, motion: StabilizedFrame,
                 "right": _raw(raw.right_hand.joints) if raw.right_hand else None,
             }}
             output["pose2_raw"] = _dump(payload)
+        if "pose2_compact" in streams:
+            output["pose2_compact"] = _dump({key: value for key, value in payload.items()
+                                             if key not in ("landmarks", "rotations", "raw")})
     return output
 
 
-def encode_preview(frame: CaptureFrame, pose: PoseFrame, cfg: PreviewConfig, threshold: float) -> bytes:
+def encode_preview(frame: CaptureFrame, pose: PoseFrame | None, cfg: PreviewConfig, threshold: float) -> bytes:
     height, width = frame.bgr.shape[:2]
     factor = min(1, cfg.max_width / width, cfg.max_height / height)
     image = frame.bgr if factor == 1 else cv2.resize(frame.bgr, (max(1, round(width * factor)), max(1, round(height * factor))),
                                                     interpolation=cv2.INTER_AREA)
-    if cfg.body_overlay or cfg.hand_overlay:
+    if pose is not None and (cfg.body_overlay or cfg.hand_overlay):
         image = draw_overlay(image, pose, Overlay(body=cfg.body_overlay, mirrored=cfg.mirror), threshold, [], hands=cfg.hand_overlay)
     elif cfg.mirror:
         image = cv2.flip(image, 1)

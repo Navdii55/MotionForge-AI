@@ -1,5 +1,5 @@
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 CAMERA_BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
+MAX_WAITING_FRAME_AGE = .25
 
 
 class CameraError(RuntimeError):
@@ -38,6 +39,7 @@ class LatestFrames(Iterator[CaptureFrame]):
         self._frame: CaptureFrame | None = None
         self._closed = False
         self._error: Exception | None = None
+        self._expired = 0
 
     def offer(self, frame: CaptureFrame) -> bool:
         with self._ready:
@@ -56,15 +58,25 @@ class LatestFrames(Iterator[CaptureFrame]):
             self._ready.notify_all()
 
     def __next__(self) -> CaptureFrame:
+        deadline = perf_counter() + 5
         with self._ready:
-            if not self._ready.wait_for(lambda: self._frame is not None or self._closed, timeout=5):
-                raise CameraError("Timed out waiting for the camera to deliver a frame.")
-            frame, self._frame = self._frame, None
-            if frame is not None:
-                return frame
-            if self._error is not None:
-                raise self._error
-            raise StopIteration
+            while self._ready.wait_for(lambda: self._frame is not None or self._closed, deadline - perf_counter()):
+                frame, self._frame = self._frame, None
+                if frame is not None:
+                    if frame.captured_at is None or perf_counter() - frame.captured_at <= MAX_WAITING_FRAME_AGE:
+                        return frame
+                    self._expired += 1
+                if self._closed:
+                    if self._error is not None:
+                        raise self._error
+                    raise StopIteration
+                if perf_counter() >= deadline:
+                    break
+            raise CameraError("Timed out waiting for the camera to deliver a fresh frame.")
+
+    def queue_metrics(self) -> tuple[int, int]:
+        with self._ready:
+            return int(self._frame is not None), self._expired
 
 
 def validate_frame(frame: object) -> None:
@@ -142,7 +154,8 @@ def open_capture(source: int | Path, width: int, height: int, *, backend: int = 
 
 @contextmanager
 def open_latest_camera(index: int, width: int, height: int, *, backend: int = cv2.CAP_ANY,
-                       target_fps: int | None = None) -> Iterator[LatestFrames]:
+                       target_fps: int | None = None,
+                       on_frame: Callable[[CaptureFrame], None] | None = None) -> Iterator[LatestFrames]:
     latest = LatestFrames()
 
     def read_camera() -> None:
@@ -151,6 +164,8 @@ def open_latest_camera(index: int, width: int, height: int, *, backend: int = cv
                 for frame in frames:
                     if not latest.offer(frame):
                         break
+                    if on_frame is not None:
+                        on_frame(frame)
         except Exception as exc:
             latest.close(exc)
         else:

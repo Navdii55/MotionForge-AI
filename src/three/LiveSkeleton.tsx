@@ -21,10 +21,13 @@ function Layer({ space, raw, ghost = false }: { space: Namespace; raw: boolean; 
   const positions = useMemo(() => new Float32Array(132 * 6), []);
   const points = useMemo(() => new Map<Endpoint, Vec3Tuple>(), []);
   const matrix = useMemo(() => new THREE.Matrix4(), []);
+  const bounds = useMemo(() => new THREE.Box3(), []);
+  const point = useMemo(() => new THREE.Vector3(), []);
+  const radius = space === 'body' ? .014 : .006;
   const color = ghost ? '#b6a9ef' : colors[space];
 
   useFrame(() => {
-    if (!mesh.current || !lines.current) return;
+    if (!lines.current) return;
     const { showSkeleton: showBones, showJoints: dots, bodyTracking, showLiveHands } = useStudioStore.getState();
     const pose = liveFrames.pose;
     const visible = space === 'body' ? bodyTracking : showLiveHands;
@@ -33,6 +36,8 @@ function Layer({ space, raw, ghost = false }: { space: Namespace; raw: boolean; 
     previous.current = { pose, visible, raw, showBones, dots };
     const tick = performance.now();
     points.clear();
+    bounds.makeEmpty();
+    const instances = mesh.current;
     let count = 0;
     const hand = space !== 'body' ? pose?.hands[space] : null;
     const data = space === 'body' ? pose?.body : hand?.landmarks;
@@ -40,13 +45,22 @@ function Layer({ space, raw, ghost = false }: { space: Namespace; raw: boolean; 
       const pos = raw ? joint.canonical : pose?.smoothing.enabled ? joint.stabilized : joint.canonical;
       if (!joint.valid || !pos) continue;
       points.set(joint.id, pos);
-      if (!dots || ghost) continue;
+      if (!dots || !instances) continue;
       ids[count] = joint.id;
-      mesh.current.setMatrixAt(count++, matrix.makeTranslation(pos[0], pos[1], pos[2]));
+      instances.setMatrixAt(count++, matrix.makeTranslation(...pos));
+      bounds.expandByPoint(point.set(...pos));
     }
-    mesh.current.count = count;
-    mesh.current.instanceMatrix.needsUpdate = true;
-    if (count) mesh.current.computeBoundingSphere();
+    if (instances) {
+      instances.count = count;
+      if (count) {
+        instances.instanceMatrix.clearUpdateRanges();
+        instances.instanceMatrix.addUpdateRange(0, count * 16);
+        instances.instanceMatrix.needsUpdate = true;
+        const sphere = instances.boundingSphere ??= new THREE.Sphere();
+        bounds.getBoundingSphere(sphere);
+        sphere.radius += radius;
+      }
+    }
     if (space === 'body') {
       for (const [key, a, b] of [['hips', 23, 24], ['shoulders', 11, 12]] as const) {
         const p = points.get(a);
@@ -68,13 +82,18 @@ function Layer({ space, raw, ghost = false }: { space: Namespace; raw: boolean; 
       if (hand) for (const [a, b] of palm) segment(a, b);
     }
     lines.current.setDrawRange(0, offset / 3);
-    lines.current.attributes.position.needsUpdate = true;
+    if (offset) {
+      const buffer = lines.current.getAttribute('position') as THREE.BufferAttribute;
+      buffer.clearUpdateRanges();
+      buffer.addUpdateRange(0, offset);
+      buffer.needsUpdate = true;
+    }
     if (space === 'body' && !ghost) liveFrames.updateMs = performance.now() - tick;
   });
 
   return (
     <>
-      <instancedMesh ref={mesh} args={[undefined, undefined, 33]} count={0} frustumCulled={false}
+      {!ghost && <instancedMesh ref={mesh} args={[undefined, undefined, 33]} count={0} frustumCulled={false}
         onClick={(event) => {
           if (event.instanceId === undefined) return;
           event.stopPropagation();
@@ -82,9 +101,9 @@ function Layer({ space, raw, ghost = false }: { space: Namespace; raw: boolean; 
           studio.setTrackingControl('liveNamespace', space);
           studio.setSelectedJointId(ids[event.instanceId]);
         }}>
-        <sphereGeometry args={[space === 'body' ? .014 : .006, 8, 6]} />
+        <sphereGeometry args={[radius, 8, 6]} />
         <meshBasicMaterial color={color} />
-      </instancedMesh>
+      </instancedMesh>}
       <lineSegments frustumCulled={false}>
         <bufferGeometry ref={lines} drawRange={{ start: 0, count: 0 }}>
           <bufferAttribute attach="attributes-position" args={[positions, 3]} usage={THREE.DynamicDrawUsage} />

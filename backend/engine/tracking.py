@@ -17,15 +17,19 @@ DEFAULT_MODEL = pose_model_path("lite")
 vision = mp.tasks.vision
 
 
-def inference_image(frame: CaptureFrame, size: int | None) -> mp.Image:
+def inference_image(frame: CaptureFrame, size: int | None, scratch: dict | None = None) -> mp.Image:
+    if scratch is None:
+        scratch = {}
     bgr = frame.bgr
     height, width = bgr.shape[:2]
     if size is not None and max(width, height) > size:
         scale = size / max(width, height)
         dimensions = max(1, round(width * scale)), max(1, round(height * scale))
-        bgr = cv2.resize(bgr, dimensions, interpolation=cv2.INTER_AREA)
+        bgr = scratch["bgr"] = cv2.resize(bgr, dimensions, dst=scratch.get("bgr"), interpolation=cv2.INTER_AREA)
     # Resizing the entire image leaves normalized x/y in the original frame's coordinate space.
-    return mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    rgb = scratch["rgb"] = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB, dst=scratch.get("rgb"))
+    # MediaPipe Image owns a copy, including when the graph returns asynchronously.
+    return mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
 
 def require_model(path: Path) -> None:
@@ -41,6 +45,7 @@ def _pose_results(frames, landmarker, completed, live, body_size):
     pending = None
     previous_seq = previous_ms = -1
     latest = isinstance(frames, LatestFrames)
+    scratch = {}
     for frame in frames:
         if frame.seq <= previous_seq or frame.t_ms <= previous_ms:
             raise ValueError("Input frames must have increasing sequence numbers and timestamps.")
@@ -57,7 +62,7 @@ def _pose_results(frames, landmarker, completed, live, body_size):
             if timestamp != result_frame.t_ms:
                 raise RuntimeError("Rejected a stale or mismatched MediaPipe callback.")
 
-        image = inference_image(frame, body_size)
+        image = inference_image(frame, body_size(), scratch)
         submitted = perf_counter()
         if not live:
             result = landmarker.detect_for_video(image, frame.t_ms)
@@ -79,12 +84,18 @@ def _pose_results(frames, landmarker, completed, live, body_size):
             pending = frame, image, submitted
 
 
-def _adjust_hand_every(current: int, minimum: int, fps: float, target: float) -> int:
+def _adjust_hand_every(current: int, minimum: int, fps: float, target: float, maximum: int = 8) -> int:
+    limit = max(minimum, maximum)
+    current = min(current, limit)
     if fps < target * 0.90:
-        return min(current + 1, max(minimum, 8))
+        return min(current + 1, limit)
     if fps > target * 1.10:
         return max(current - 1, minimum)
     return current
+
+
+def _adjust_body_size(current: int, original: int, floor: int, overloaded: bool) -> int:
+    return max(floor, current - 32) if overloaded else min(original, current + 32)
 
 
 def track_frames(
@@ -101,6 +112,7 @@ def track_frames(
     body_size: int | None = None,
     hand_size: int | None = None,
     adaptive_target: float | None = None,
+    adaptive_body_floor: int | None = None,
 ) -> Iterator[tuple[CaptureFrame, PoseFrame]]:
     require_model(model)
     if hand_model is not None:
@@ -127,6 +139,12 @@ def track_frames(
     current_interval = hand_every
     next_hand = 1
     had_body = False
+    current_body_size = body_size
+    hand_scratch = {}
+    busy_ms = 0.
+    overload_windows = 0
+    previous_seq = None
+    skipped = 0
 
     with ExitStack() as models:
         pose_task = models.enter_context(vision.PoseLandmarker.create_from_options(options))
@@ -140,7 +158,7 @@ def track_frames(
             )))
 
         started = pacing_started = perf_counter()
-        results = _pose_results(frames, pose_task, completed, live, body_size)
+        results = _pose_results(frames, pose_task, completed, live, lambda: current_body_size)
         for count, (frame, body_image, result, body_ms) in enumerate(results, 1):
             landmarks = map_landmarks(result)
             reliable_torso = sum(point.id in (11, 12, 23, 24) and point.reliable(landmark_confidence) for point in landmarks)
@@ -148,14 +166,16 @@ def track_frames(
             if had_body and not landmarks:
                 association = HandAssociator()
                 next_hand = count
+            elif adaptive_body_floor is not None and not had_body and landmarks:
+                next_hand = count
             had_body = bool(landmarks)
 
             left = right = hand_ms = None
             if hand_task is not None and count >= next_hand:
                 height, width = frame.bgr.shape[:2]
                 longest = max(width, height)
-                same_size = min(hand_size or longest, longest) == min(body_size or longest, longest)
-                hand_image = body_image if same_size else inference_image(frame, hand_size)
+                same_size = min(hand_size or longest, longest) == max(body_image.width, body_image.height)
+                hand_image = body_image if same_size else inference_image(frame, hand_size, hand_scratch)
                 hand_start = perf_counter()
                 hand_result = hand_task.detect_for_video(hand_image, frame.t_ms)
                 hand_ms = (perf_counter() - hand_start) * 1000
@@ -167,15 +187,38 @@ def track_frames(
                 next_hand = count + current_interval
 
             finished = perf_counter()
-            if hand_task is not None and adaptive_target is not None and count % 30 == 0:
+            if adaptive_target is not None and adaptive_body_floor is not None and tracking != "tracked":
+                current_body_size = body_size
+                overload_windows = 0
+            if adaptive_target is not None:
+                busy_ms += body_ms + (hand_ms or 0)
+                skipped += max(0, frame.seq - previous_seq - 1) if previous_seq is not None else 0
+                previous_seq = frame.seq
+            if adaptive_target is not None and count % 30 == 0:
                 fps = 30 / max(finished - pacing_started, 1e-9)
-                current_interval = _adjust_hand_every(current_interval, hand_every, fps, adaptive_target)
+                busy = busy_ms / max((finished - pacing_started) * 1000, 1e-9)
+                if hand_task is not None:
+                    if adaptive_body_floor is None:
+                        current_interval = _adjust_hand_every(current_interval, hand_every, fps, adaptive_target)
+                    else:
+                        # Keep roughly four hand passes per second where the actual processed rate permits.
+                        limit = min(5, int(fps / 4))
+                        current_interval = (_adjust_hand_every(current_interval, hand_every, fps, adaptive_target, limit)
+                                            if busy >= .65 else hand_every)
+                if adaptive_body_floor is not None and current_body_size is not None and body_size is not None:
+                    overloaded = fps < adaptive_target * .9 and busy >= .75 and skipped >= 3 and tracking == "tracked"
+                    overload_windows = overload_windows + 1 if overloaded else 0
+                    if overload_windows >= 2 or busy < .65 or tracking != "tracked":
+                        current_body_size = _adjust_body_size(current_body_size, body_size, adaptive_body_floor, overloaded)
+                        overload_windows = 0
                 pacing_started = finished
+                busy_ms, skipped = 0., 0
 
             processing_ms = None if frame.captured_at is None else (finished - frame.captured_at) * 1000
             yield frame, PoseFrame(
                 seq=frame.seq, t_ms=frame.t_ms, source="webcam" if live else "video", tracking=tracking,
                 landmarks=landmarks, left_hand=left, right_hand=right,
                 metrics=PoseMetrics(body_ms, count / max(finished - started, 1e-9), hand_ms, processing_ms,
-                                    current_interval if hand_task is not None else None),
+                                    current_interval if hand_task is not None else None,
+                                    max(body_image.width, body_image.height)),
             )

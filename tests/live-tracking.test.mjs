@@ -123,6 +123,32 @@ test('orders stream frames, handles reconnect cancellation, and ignores the prev
   assert.equal(FakeSocket.connections.at(-1), ws);
 });
 
+test('compact stream reconnects once and retains ordering across the reconnect', async (t) => {
+  mockSocket(t);
+  const service = new PoseWebSocketService();
+  const seen = [];
+  const states = [];
+  service.connect('http://localhost:8000', session, {
+    onMessage: (p) => seen.push(p.seq), onState: (s) => states.push(s), onStale: () => {},
+  }, false, true);
+  t.after(() => service.disconnect());
+  const first = FakeSocket.connections.at(-1);
+  const connections = FakeSocket.connections.length;
+  assert.equal(first.url.searchParams.get('compact'), 'true');
+  assert.equal(first.url.searchParams.has('raw'), false);
+  first.emit(frame(2));
+  first.close();
+  await wait(440);
+  const next = FakeSocket.connections.at(-1);
+  assert.equal(FakeSocket.connections.length, connections + 1);
+  next.onopen();
+  first.emit(frame(4));
+  next.emit(frame(1));
+  next.emit(frame(3));
+  assert.deepEqual(seen, [2, 3]);
+  assert.equal(states.at(-1), 'connected');
+});
+
 test('Live session requests are scoped, stale polls stay out, and Preview exits without taking a foreign camera', async (t) => {
   mockSocket(t);
   let finishPoll;

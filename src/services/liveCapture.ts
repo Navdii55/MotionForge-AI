@@ -39,7 +39,10 @@ export function appendSample(samples: Metrics[], sample: Metrics): Metrics[] {
 
 export function liveCaptureActions(set: (patch: Partial<StudioState>) => void, get: () => StudioState) {
   const saved = useSettingsStore.getState().liveDefaults;
-  const clearPose = () => { setPose(null); set({ liveSample: null }); };
+  const clearPose = () => {
+    setPose(null);
+    if (get().liveSample !== null) set({ liveSample: null });
+  };
   const detach = () => {
     poseSocket.disconnect();
     clearPose();
@@ -91,7 +94,7 @@ export function liveCaptureActions(set: (patch: Partial<StudioState>) => void, g
           set({ liveError: packet.message });
         }
       },
-    }, raw);
+    }, raw, get().liveHealth?.engine?.features.includes('compact_pose'));
   };
   return {
     liveHealth: null, liveSnapshot: null, liveSessionId: null, liveCaptureActive: false,
@@ -162,8 +165,7 @@ export function liveCaptureActions(set: (patch: Partial<StudioState>) => void, g
           apply(snapshot);
         }
         if (!owner || snapshot.state !== 'RUNNING') return;
-        const metrics = await client.getTrackingMetrics(owner.id, signal);
-        if (!current() || owner?.id !== snapshot.session_id) return;
+        const metrics = snapshot.metrics;
         const now = performance.now();
         const ws = sampledAt && now > sampledAt ? received * 1000 / (now - sampledAt) : null;
         sampledAt = now;

@@ -12,13 +12,14 @@ interface PoseSocketHandlers {
 export class PoseWebSocketService {
   private cancel?: () => void;
 
-  connect(base: string, sessionId: string, handlers: PoseSocketHandlers, raw = false): void {
+  connect(base: string, sessionId: string, handlers: PoseSocketHandlers, raw = false, compact = false): void {
     this.disconnect();
     const url = backendEndpoint(base, '/ws/pose');
     url.protocol = 'ws:';
     url.searchParams.set('session_id', sessionId);
     url.searchParams.set('version', '2');
     if (raw) url.searchParams.set('raw', 'true');
+    else if (compact) url.searchParams.set('compact', 'true');
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
     let watchdog: ReturnType<typeof setTimeout>;

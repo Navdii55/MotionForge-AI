@@ -18,7 +18,7 @@ async def health(request: Request):
         "engine": {"available": True, "models": models, "worker_state": state,
                    "streaming_ready": state != "ERROR" and any(models[k] for k in ("lite", "full", "heavy")),
                    "transports": ["websocket", "mjpeg"], "pose_versions": [1, 2],
-                   "features": ["body", "hands", "reconstruction", "calibration", "smoothing", "bone_stabilization"]},
+                   "features": ["body", "hands", "reconstruction", "calibration", "smoothing", "bone_stabilization", "compact_pose"]},
         "capabilities": {
             "webcam": True,
             "camera_discovery": True,
