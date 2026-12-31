@@ -5,6 +5,8 @@ import { trackingAnchor } from './avatarRig.ts';
 import type { inspectAvatarRig } from './avatarRig.ts';
 import { calibrateHands, HandRetargeter, observeHand } from './handRetarget.ts';
 import type { HandReferences } from './handRetarget.ts';
+import { AvatarStabilizer, motionReference } from './avatarStabilization.ts';
+import type { MotionReference, StabilizationOptions } from './avatarStabilization.ts';
 import type { BoneName, Vec3Tuple } from '../types/motion';
 import type { LivePose } from '../types/tracking';
 
@@ -75,11 +77,13 @@ export interface PerformerReference extends Orientation {
   session: string;
   shoulders: ReadonlyMap<BoneName, Vector3>;
   hands: HandReferences;
+  motion: MotionReference;
 }
 
 export function calibratePerformer(pose: LivePose): PerformerReference | null {
   if (pose.tracking !== 'tracked') return null;
-  const { pelvis, torso, head, torsoUp, aims } = geometry(observe(pose, .65));
+  const points = observe(pose, .65);
+  const { pelvis, torso, head, torsoUp, aims } = geometry(points);
   if (!pelvis || !torso || !head || !torsoUp || torsoUp.dot(up) < .92
     || forward.clone().applyQuaternion(head).dot(forward) < .65
     || forward.clone().applyQuaternion(pelvis).dot(forward) < .65) return null;
@@ -89,7 +93,8 @@ export function calibratePerformer(pose: LivePose): PerformerReference | null {
       if (!upper || !lower || upper.dot(up) > -.78 || upper.dot(lower) < .82) return null;
     }
   }
-  return { session: pose.session_id, pelvis, torso, head, shoulders: aims, hands: calibrateHands(pose) };
+  return { session: pose.session_id, pelvis, torso, head, shoulders: aims,
+    hands: calibrateHands(pose), motion: motionReference(pose, points) };
 }
 
 interface RestJoint {
@@ -103,6 +108,7 @@ interface RestJoint {
 }
 
 export const MAX_POSE_AGE_MS = 400;
+const legacyMotion = { ik: false, rootMotion: false, footLocking: false };
 
 export class BodyRetargeter {
   private readonly scene: Object3D;
@@ -117,10 +123,13 @@ export class BodyRetargeter {
   private readonly fingers: HandRetargeter;
   private hands: Record<'left' | 'right', ReturnType<typeof observeHand>> = { left: null, right: null };
   private handsEnabled = false;
+  private readonly stabilization: AvatarStabilizer;
+  private tracking: { pose: LivePose; points: Map<number, Vec3Tuple> } | null = null;
 
   constructor(scene: Object3D, rig: ReturnType<typeof inspectAvatarRig>) {
     this.scene = scene;
     this.fingers = new HandRetargeter(rig);
+    this.stabilization = new AvatarStabilizer(scene, rig);
     this.toRig = new Quaternion(...rig.reference?.canonicalToRig ?? [0, 0, 0, 1]);
     for (const { name: role } of HUMANOID_BONE_HIERARCHY) {
       const bone = rig.mappedNodes.get(role);
@@ -136,9 +145,10 @@ export class BodyRetargeter {
   }
 
   reset() {
-    this.lastPose = this.sample = null;
+    this.lastPose = this.sample = this.tracking = null;
     this.hands = { left: null, right: null };
     this.fingers.reset();
+    this.stabilization.reset();
     for (const joint of this.joints) {
       joint.bone.quaternion.copy(joint.local);
       joint.target.copy(joint.local);
@@ -146,12 +156,14 @@ export class BodyRetargeter {
     }
   }
 
-  step(pose: LivePose | null, reference: PerformerReference, now: number, dt: number, handsEnabled = false) {
+  step(pose: LivePose | null, reference: PerformerReference, now: number, dt: number,
+    handsEnabled = false, options: StabilizationOptions = legacyMotion) {
     if (pose !== this.lastPose || handsEnabled !== this.handsEnabled) {
       this.lastPose = pose;
       this.handsEnabled = handsEnabled;
       const current = pose?.session_id === reference.session ? pose : null;
-      this.sample = current ? geometry(observe(current, .55)) : null;
+      this.tracking = current ? { pose: current, points: observe(current, .55) } : null;
+      this.sample = this.tracking ? geometry(this.tracking.points) : null;
       this.hands = {
         left: handsEnabled && reference.hands.left ? observeHand(current, 'left') : null,
         right: handsEnabled && reference.hands.right ? observeHand(current, 'right') : null,
@@ -175,15 +187,18 @@ export class BodyRetargeter {
     };
     this.displayRotation.identity();
     this.scene.parent?.getWorldQuaternion(this.displayRotation);
-    const blend = 1 - Math.exp(-Math.min(.05, Math.max(0, dt)) / .085);
-    let animating = false;
+    const seconds = Math.min(.05, Math.max(0, dt));
+    const blend = 1 - Math.exp(-seconds / .085);
+    let animating = this.stabilization.begin(this.tracking, reference.motion, options, this.toRig, now, seconds);
     for (const joint of this.joints) {
       const { role, bone, local, world, axis, target } = joint;
       if (!axis && !(role in frames)) continue;
       bone.parent!.getWorldQuaternion(this.parentInverse).invert().multiply(this.displayRotation);
       const wrist = role === 'left_hand' || role === 'right_hand' ? wrists[role] : null;
       const rotation = frames[role];
-      const trackedAim = sample?.aims.get(role);
+      const solved = axis && this.stabilization.aim(role, this.tracking, reference.motion, options,
+        adapter, this.toRig, role.endsWith('arm') ? torso : pelvis, now, seconds);
+      const trackedAim = solved || sample?.aims.get(role);
       if (wrist) {
         target.copy(this.parentInverse).multiply(wrist).normalize();
         const angle = local.angleTo(target);
@@ -193,7 +208,9 @@ export class BodyRetargeter {
         target.copy(this.parentInverse).multiply(rotation).multiply(world);
         joint.seenAt = now;
       } else if (axis && trackedAim) {
-        this.aim.copy(trackedAim).applyQuaternion(adapter).applyQuaternion(this.parentInverse);
+        this.aim.copy(trackedAim);
+        if (!solved) this.aim.applyQuaternion(adapter);
+        this.aim.applyQuaternion(this.parentInverse);
         if (role.endsWith('_shoulder')) {
           const neutral = reference.shoulders.get(role);
           if (neutral) {
@@ -205,16 +222,26 @@ export class BodyRetargeter {
           }
         }
         // shortcut: hold ambiguous 180-degree twist until the direction separates, upgrade with a tracked roll axis.
-        if (axis.dot(this.aim) > -.985) {
+        const agreement = axis.dot(this.aim);
+        if (agreement > -.985) {
           target.copy(this.target.setFromUnitVectors(axis, this.aim)).multiply(local).normalize();
           joint.seenAt = now;
+        } else if (solved) {
+          // Near the antipode, continue from the current bone axis to avoid a rest-axis twist flip.
+          const previous = axis.clone().applyQuaternion(bone.quaternion.clone().multiply(local.clone().invert()));
+          if (previous.dot(this.aim) > -.985) {
+            target.copy(this.target.setFromUnitVectors(previous, this.aim)).multiply(bone.quaternion).normalize();
+            joint.seenAt = now;
+          }
         }
       }
       const age = now - joint.seenAt;
       const goal = age > 160 ? local : target;
       const angle = bone.quaternion.angleTo(goal);
       if (angle > .002) {
-        bone.quaternion.slerp(goal, blend).normalize();
+        const adaptive = angle > .14 ? .042 : .11;
+        const weight = options.ik ? 1 - Math.exp(-seconds / (age > 160 ? .16 : adaptive)) : blend;
+        bone.quaternion.slerp(goal, weight).normalize();
         animating = true;
       } else if (angle > 0) bone.quaternion.copy(goal);
       if (age > 0 && age <= 160) animating = true;

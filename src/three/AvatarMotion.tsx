@@ -7,6 +7,7 @@ import { MAX_POSE_AGE_MS } from './bodyRetarget';
 import type { BodyRetargeter, PerformerReference } from './bodyRetarget';
 import type { inspectAvatarRig } from './avatarRig';
 import type { Bone } from 'three';
+import type { StabilizationOptions } from './avatarStabilization';
 
 interface Props {
   scene: Object3D;
@@ -17,10 +18,11 @@ interface Props {
   debug: boolean;
   fingerSelected: boolean;
   handsEnabled: boolean;
+  stabilization: StabilizationOptions;
   overlayColor: string;
 }
 
-export function AvatarMotion({ scene, rig, driver, reference, selected, debug, fingerSelected, handsEnabled, overlayColor }: Props) {
+export function AvatarMotion({ scene, rig, driver, reference, selected, debug, fingerSelected, handsEnabled, stabilization, overlayColor }: Props) {
   const invalidate = useThree((state) => state.invalidate);
   const marker = useRef<Mesh>(null);
   const vertex = useMemo(() => new Vector3(), []);
@@ -44,12 +46,12 @@ export function AvatarMotion({ scene, rig, driver, reference, selected, debug, f
     };
   }, [driver, reference, invalidate]);
 
-  useEffect(() => invalidate(), [handsEnabled, invalidate]);
+  useEffect(() => invalidate(), [handsEnabled, stabilization, invalidate]);
 
   useFrame((_, dt) => {
     const now = performance.now();
     const pose = now - liveFrames.receivedAt < MAX_POSE_AGE_MS ? liveFrames.pose : null;
-    if (reference && driver?.step(pose, reference, now, dt, handsEnabled)) invalidate();
+    if (reference && driver?.step(pose, reference, now, dt, handsEnabled, stabilization)) invalidate();
     if (!debug || !scene.parent) return;
     scene.updateWorldMatrix(true, true);
     let index = 0;

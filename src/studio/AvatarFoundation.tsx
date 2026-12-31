@@ -9,6 +9,7 @@ import { useStudioStore } from '@/src/stores/useStudioStore';
 import { liveFrames } from '@/src/services/liveCapture';
 import { AvatarMotion } from '@/src/three/AvatarMotion';
 import { AVATAR_BODY_MAP, AVATAR_FINGER_MAP, inspectAvatarRig } from '@/src/three/avatarRig';
+import { AVATAR_STABILIZATION } from '@/src/three/avatarStabilization';
 import { BodyRetargeter, calibratePerformer, MAX_POSE_AGE_MS } from '@/src/three/bodyRetarget';
 import type { PerformerReference } from '@/src/three/bodyRetarget';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
@@ -58,6 +59,7 @@ export function AvatarFoundation() {
   const [debug, setDebug] = useState(false);
   const [selected, setSelected] = useState('hips');
   const [handsEnabled, setHandsEnabled] = useState(true);
+  const [stabilization, setStabilization] = useState(AVATAR_STABILIZATION);
   const [reference, setReference] = useState<PerformerReference | null>(null);
   const [retargeting, setRetargeting] = useState(false);
   const [calibrationError, setCalibrationError] = useState(false);
@@ -147,6 +149,15 @@ export function AvatarFoundation() {
                 <Button size="sm" variant={handsEnabled ? 'primary' : 'secondary'} aria-pressed={handsEnabled} disabled={!rig.fingers.size}
                   onClick={() => setHandsEnabled(!handsEnabled)}>Hand Retargeting</Button>
               </div>
+              <div className="flex flex-wrap gap-2">
+                {([['ik', 'Limb IK'], ['rootMotion', 'Root Motion'], ['footLocking', 'Foot Locking']] as const).map(([key, label]) => (
+                  <Button key={key} size="sm" variant={stabilization[key] ? 'primary' : 'secondary'}
+                    aria-pressed={stabilization[key]} disabled={key === 'footLocking' && !stabilization.ik}
+                    onClick={() => setStabilization({ ...stabilization, [key]: !stabilization[key] })}>{label}</Button>
+                ))}
+              </div>
+              {calibrated && !calibrated.motion.hip && (stabilization.rootMotion || stabilization.footLocking) &&
+                <p className="text-xs text-[var(--mf-text-muted)]">Recalibrate with both hips and shoulders visible in the camera frame for root motion and foot locking.</p>}
             </div>
             {rig.issues.length > 0 && <ul className="my-2 text-xs text-[#d85a40]" aria-label="Rig compatibility issues">
               {rig.issues.map((issue) => <li key={issue}>{issue}</li>)}
@@ -193,7 +204,7 @@ export function AvatarFoundation() {
               <group position={avatar.offset} scale={avatar.scale}>
                 <AvatarMotion scene={avatar.scene} rig={avatar.rig} driver={avatar.driver}
                   reference={driving ? calibrated : null} selected={selectedNode ?? null} debug={debug}
-                  fingerSelected={!!finger} handsEnabled={handsEnabled}
+                  fingerSelected={!!finger} handsEnabled={handsEnabled} stabilization={stabilization}
                   overlayColor={theme === 'dark' ? '#B9F568' : '#4D8B16'} />
               </group>
             )}

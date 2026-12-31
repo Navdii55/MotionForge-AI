@@ -5,6 +5,7 @@ import { Group, Quaternion, SkinnedMesh, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { AVATAR_BODY_MAP, canonicalPointInRig, inspectAvatarRig, trackingAnchor } from '../src/three/avatarRig.ts';
 import { BodyRetargeter, calibratePerformer } from '../src/three/bodyRetarget.ts';
+import { AVATAR_STABILIZATION, FootContact, solveTwoBone } from '../src/three/avatarStabilization.ts';
 
 // Image decoding belongs to the browser; this test loads the actual scene and skin on Node.
 globalThis.self = globalThis;
@@ -328,4 +329,124 @@ test('hand calibration and updates reject folded, incomplete or stale hand obser
   assert.deepEqual(calibratePerformer(stale).hands, {});
   const one = handsPose({}, null);
   assert.deepEqual(Object.keys(calibratePerformer(one).hands), ['left']);
+});
+
+test('two-bone IK preserves both lengths and bounds straight, reversed and unreachable hinges', () => {
+  const start = new Vector3();
+  const guide = new Vector3(0, 0, 1);
+  for (const [upper, lower, limit] of [[.28, .25, 2.56], [.45, .41, 2.48]]) {
+    const target = new Vector3(0, -.44, .06);
+    const ordinary = solveTwoBone(start, target, new Vector3(0, 0, .3), upper, lower, guide, limit);
+    const reversed = solveTwoBone(start, target, new Vector3(0, 0, -.3), upper, lower, guide, limit);
+    for (const solved of [ordinary, reversed]) {
+      assert.ok(solved.joint.z > .05);
+      assert.ok(solved.end.distanceTo(target) < 1e-7);
+      assert.ok(Math.abs(solved.joint.length() - upper) < 1e-7);
+      assert.ok(Math.abs(solved.end.distanceTo(solved.joint) - lower) < 1e-7);
+    }
+    const far = solveTwoBone(start, new Vector3(0, -4, 0), guide, upper, lower, guide, limit);
+    assert.ok(far.end.length() < upper + lower && far.end.length() > upper + lower - .002);
+    const near = solveTwoBone(start, new Vector3(0, -.01, 0), guide, upper, lower, guide, limit);
+    const bend = near.joint.angleTo(near.end.clone().sub(near.joint));
+    assert.ok(Math.abs(bend - limit) < 1e-6);
+  }
+  assert.equal(solveTwoBone(start, start, guide, .4, .4, guide, 2.48), null);
+});
+
+test('contact requires a stationary floor observation and releases for slow steps, jumps, or tracking gaps', () => {
+  const foot = new FootContact();
+  const aim = new Vector3(.2, -.9, 0);
+  for (let t = 0; t <= 125; t += 25) foot.update(new Vector3(0, .17, 0), aim, t, 1);
+  assert.equal(foot.anchor, null);
+  for (let t = 150; t <= 350; t += 25) foot.update(new Vector3(0, 0, 0), aim, t, 1);
+  assert.ok(foot.anchor.equals(aim));
+  for (let i = 1; i <= 12; i++) foot.update(new Vector3(i * .009, 0, 0), aim, 350 + i * 40, 1);
+  assert.equal(foot.anchor, null);
+  for (let t = 850; t <= 1050; t += 25) foot.update(new Vector3(), aim, t, 1);
+  assert.ok(foot.anchor);
+  foot.update(new Vector3(0, .19, 0), aim, 1075, 1);
+  assert.equal(foot.anchor, null);
+  for (let t = 1100; t <= 1300; t += 25) foot.update(new Vector3(), aim, t, 1);
+  assert.ok(foot.anchor);
+  foot.update(null, aim, 1325, 1);
+  assert.equal(foot.anchor, null);
+  foot.update(new Vector3(), aim, 1750, 1);
+  assert.equal(foot.anchor, null);
+});
+
+function withProjection(packet, dx = 0, dy = 0) {
+  const image = { 11: [.6, .33, 0], 12: [.4, .33, 0], 23: [.55, .57, 0], 24: [.45, .57, 0] };
+  for (const joint of packet.body) {
+    const point = image[joint.id];
+    if (point) joint.image = [point[0] + dx, point[1] + dy, 0];
+  }
+  return packet;
+}
+
+test('the avatar root follows calibrated squat, jump and lateral cues and returns gradually after loss', async () => {
+  const { scene } = await load();
+  const rig = inspectAvatarRig(scene);
+  const driver = new BodyRetargeter(scene, rig);
+  const hips = rig.mappedNodes.get('hips');
+  const base = hips.getWorldPosition(new Vector3());
+  const basis = new Quaternion(...rig.reference.canonicalToRig);
+  const delta = () => hips.getWorldPosition(new Vector3()).sub(base).applyQuaternion(basis.clone().invert());
+  const reference = calibratePerformer(withProjection(pose()));
+  let now = 0;
+  const run = (packet, count = 42, options = AVATAR_STABILIZATION) => {
+    for (let i = 0; i < count; i++) driver.step(packet, reference, now += 16, .016, false, options);
+  };
+  const squat = withProjection(pose({ 25: [.12, -.24, .31], 26: [-.12, -.24, .31], 27: [.12, -.62, .14],
+    28: [-.12, -.62, .14], 31: [.12, -.68, .29], 32: [-.12, -.68, .29] }), 0, .10);
+  run(squat);
+  assert.ok(delta().y < -.12);
+  const jump = withProjection(pose(), .09, -.12);
+  run(jump);
+  const high = delta();
+  assert.ok(high.y > .13 && high.x > .10 && Math.abs(high.z) < 1e-6);
+  run(null, 5);
+  assert.ok(delta().distanceTo(high) < .015);
+  run(null, 18);
+  assert.ok(delta().y > .02 && delta().y < high.y);
+  run(jump, 50);
+  assert.ok(delta().distanceTo(high) < .015);
+  run(jump, 110, { ...AVATAR_STABILIZATION, rootMotion: false });
+  assert.ok(delta().length() < .005);
+});
+
+test('integrated IK bends rig limbs, reduces planted foot drift and retains finger retargeting', async () => {
+  const { scene } = await load();
+  const rig = inspectAvatarRig(scene);
+  const driver = new BodyRetargeter(scene, rig);
+  const reference = calibratePerformer(withProjection(handsPose({}, {})));
+  const at = (role) => rig.mappedNodes.get(role).getWorldPosition(new Vector3());
+  const foot = () => at('left_foot');
+  const angle = (a, b, c) => at(b).sub(at(a)).angleTo(at(c).sub(at(b)));
+  const legLength = at('left_thigh').distanceTo(at('left_shin')) + at('left_shin').distanceTo(foot());
+  let now = 0;
+  const run = (packet, count = 40, options = AVATAR_STABILIZATION) => {
+    for (let i = 0; i < count; i++) driver.step({ ...packet }, reference, now += 20, .02, true, options);
+  };
+  run(withProjection(handsPose({}, {})));
+  const planted = foot();
+  const drift = withProjection(handsPose({}, {}, { 27: [.148, -.795, .022], 31: [.148, -.855, .172] }));
+  for (let i = 1; i <= 16; i++) {
+    const t = i / 16;
+    run(withProjection(handsPose({}, {}, { 27: [.12 + .028 * t, -.8 + .005 * t, .022 * t],
+      31: [.12 + .028 * t, -.86 + .005 * t, .15 + .022 * t] })), 1);
+  }
+  run(drift, 12);
+  assert.ok(foot().distanceTo(planted) < .013);
+  run(drift, 28, { ...AVATAR_STABILIZATION, footLocking: false });
+  assert.ok(foot().distanceTo(planted) > .018);
+  const raised = withProjection(handsPose({ bends: { index: curl } }, {}, {
+    13: [.37, .57, -.13], 15: [.44, .73, .02], 25: [.12, -.18, .31], 27: [.12, -.49, .4], 31: [.12, -.55, .55],
+  }));
+  run(raised);
+  assert.ok(angle('left_upper_arm', 'left_forearm', 'left_hand') > .4);
+  assert.ok(foot().distanceTo(planted) > .15);
+  assert.ok(angle('left_thigh', 'left_shin', 'left_foot') > .35);
+  assert.ok(Math.abs(at('left_thigh').distanceTo(at('left_shin')) + at('left_shin').distanceTo(foot()) - legLength) < 1e-6);
+  const finger = rig.fingers.get('index_02_l');
+  assert.ok(finger.bone.quaternion.angleTo(new Quaternion(...finger.localRotation).normalize()) > .7);
 });

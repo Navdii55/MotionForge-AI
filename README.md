@@ -416,7 +416,7 @@ Start the backend and Vite with the Phase 5 commands above. In **Live AI**, star
 
 Raise each arm in turn, bend both elbows, squat, and lift each leg. Turn on **Rig Overlay** and select a limb to inspect its hierarchy while it moves. Briefly hide a limb or step out of frame, then return. Weak observations hold briefly and blend toward rest. **Reset Pose** stops avatar motion and restores the rest pose while keeping calibration for the active session. Exit and reopen Avatar Mode to check that Live Capture keeps running. Reopening the viewport requires avatar calibration again.
 
-The viewer uses stabilized body points when available and converts anatomical directions into parent-local quaternions using the bundled rig's rest transforms. Segment swing drives feet and provides the wrist fallback. Toes follow their feet. Root position stays fixed because the stream is hip-relative.
+The viewer uses stabilized body points when available and converts anatomical directions into parent-local quaternions using the bundled rig's rest transforms. Segment swing provides the wrist fallback and drives limbs when Limb IK is disabled. Toes follow their feet.
 
 ## Phase 6.3 Live hand retargeting
 
@@ -424,7 +424,15 @@ Enable hand tracking in Live Capture and leave **Hand Retargeting** enabled in A
 
 Select **Start Retargeting**. Try an open palm, fist, index point, peace sign, thumbs up, isolated finger bends and wrist turns. Use different gestures on both hands, briefly hide one hand, and bring it back. Turn on **Rig Overlay** and select a finger bone in the inspector. Toggle **Hand Retargeting** off to return the fingers to rest while body retargeting continues.
 
-The rig maps three rotating segments per digit across both hands, with the ten leaf bones used as fingertip endpoints. Each wrist uses the reconstructed palm orientation when reliable. Parent-local finger bend and spread are measured relative to the open-hand reference and limited before interpolation. A missing or weak hand briefly holds its finger rotations, then eases to rest. Occlusion, depth error and sparsely sampled hands can reduce fidelity. Thumb opposition and axial roll are approximate. Finger contact, IK and foot locking are outside this phase.
+The rig maps three rotating segments per digit across both hands, with the ten leaf bones used as fingertip endpoints. Each wrist uses the reconstructed palm orientation when reliable. Parent-local finger bend and spread are measured relative to the open-hand reference and limited before interpolation. A missing or weak hand briefly holds its finger rotations, then eases to rest. Occlusion, depth error and sparsely sampled hands can reduce fidelity. Thumb opposition and axial roll are approximate.
+
+## Phase 6.4 Avatar motion stabilization
+
+Start Live Capture with a stationary camera and calibrate in Avatar Mode while standing on level ground, with hips, shoulders and feet visible. **Limb IK**, **Root Motion** and **Foot Locking** are independently configurable. Foot Locking requires Limb IK. The two-bone solver uses the avatar's fixed segment lengths, limits elbow and knee bend, and clamps unreachable targets.
+
+Compare the controls while reaching and bending your elbows, squatting with both feet planted, lifting one leg, side-stepping and making a small jump where safe. Use **Rig Overlay** to check elbow and knee directions. Briefly leave the frame and re-enter to check recovery. Try a hand gesture while moving to check that the hand stays attached. Toggle **Foot Locking** off and compare foot drift during the same squat.
+
+Root Motion estimates bounded lateral and vertical travel from the calibrated image-space pelvis and body span. Camera motion, perspective and changes in depth can affect this estimate. It does not estimate absolute room position or forward travel. Foot Locking estimates contact near the calibrated level plane and releases on motion, reach limits or low confidence. Sloped surfaces and deliberate low sliding are outside the level-ground model.
 
 ## Operating Modes
 
