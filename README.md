@@ -408,7 +408,15 @@ Choose **Avatar Mode** in the top bar to open the bundled Quaternius Superhero M
 
 The asset is a 2 MB skinned GLB licensed under CC0 1.0. It has 65 skin joints and maps all 21 body roles, including the pelvis, spine, chest, neck, head, clavicles, arm segments, wrists, leg segments, feet and toes. The map uses anatomical MediaPipe IDs. Pelvis and shoulder centers average IDs 23/24 and 11/12 respectively. Spine and chest anchors interpolate one third and two thirds of the way between those centers. Missing endpoints yield unavailable anchors. [Asset source and license](src/assets/avatars/SOURCE.md)
 
-At load, the studio captures each mapped joint's rest translation and parent-local quaternion in xyzw order. It checks actual skin membership and ancestry, including intervening bones. The rig reference uses pelvis as the origin, anatomical right-to-left hips for the lateral axis, pelvis-to-neck for up, and lateral × up for forward. The orthonormal right-handed basis gives a proper rotation from `RH_Y_UP_HIP_RELATIVE` into the rig. Apply it to a canonical meter-space point and add the rig pelvis position. Preview mirroring never enters this conversion. Grounding and scaling the displayed model to 1.8 m are viewport transforms. Joint twist and the operator's neutral-pose alignment are deferred to the retargeting stage.
+At load, the studio captures each mapped joint's rest translation and parent-local quaternion in xyzw order. It checks actual skin membership and ancestry, including intervening bones. The rig reference uses pelvis as the origin, anatomical right-to-left hips for the lateral axis, pelvis-to-neck for up, and lateral × up for forward. The orthonormal right-handed basis gives a proper rotation from `RH_Y_UP_HIP_RELATIVE` into the rig. Apply it to a canonical meter-space point and add the rig pelvis position. Preview mirroring never enters this conversion. Grounding and scaling the displayed model to 1.8 m are viewport transforms.
+
+## Phase 6.2 Live body retargeting
+
+Start the backend and Vite with the Phase 5 commands above. In **Live AI**, start capture with any tracking preset, then open **Avatar Mode**. Step back until your whole body is visible, face the camera, keep your legs straight and relax your arms at your sides. Click **Calibrate**, then **Start Retargeting**. This performer reference is separate from backend bone-length calibration. It applies to the current capture session.
+
+Raise each arm in turn, bend both elbows, squat, and lift each leg. Turn on **Rig Overlay** and select a limb to inspect its hierarchy while it moves. Briefly hide a limb or step out of frame, then return. Weak observations hold briefly and blend toward rest. **Reset Pose** stops avatar motion and restores the rest pose while keeping calibration for the active session. Exit and reopen Avatar Mode to check that Live Capture keeps running. Reopening the viewport requires avatar calibration again.
+
+The viewer uses stabilized body points when available and converts anatomical directions into parent-local quaternions using the bundled rig's rest transforms. Segment swing drives wrists and feet from body landmarks and toes follow their feet. Root position stays fixed because the stream is hip-relative. Axial twist is approximate. There is no finger animation, IK or foot locking.
 
 ## Operating Modes
 

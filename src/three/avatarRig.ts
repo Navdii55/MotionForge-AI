@@ -105,14 +105,13 @@ export function inspectAvatarRig(root: Object3D, mapping = AVATAR_BODY_MAP) {
     bones.set(name, { name: bone.name, parent: bone.parent?.name || null, scenePosition, localPosition, localRotation });
   }
 
-  const links = new Float32Array([...skinBones].flatMap((bone) =>
-    bone.parent instanceof Bone && skinBones.has(bone.parent)
-      ? [...bone.parent.getWorldPosition(new Vector3()).toArray(), ...bone.getWorldPosition(new Vector3()).toArray()]
-      : [],
-  ));
+  const edges = [...skinBones].flatMap((bone) =>
+    bone.parent instanceof Bone && skinBones.has(bone.parent) ? [[bone.parent, bone] as const] : []);
+  const links = new Float32Array(edges.flatMap(([parent, child]) =>
+    [...parent.getWorldPosition(new Vector3()).toArray(), ...child.getWorldPosition(new Vector3()).toArray()]));
   const reference = restReference(bones);
   if (!reference) issues.push('The rig could not establish a non-degenerate rest reference.');
-  return { bones, links, issues, reference, skinJointCount: skinBones.size };
+  return { bones, mappedNodes, edges, links, issues, reference, skinJointCount: skinBones.size };
 }
 
 function restReference(bones: ReadonlyMap<BoneName, RestBone>): RestReference | null {

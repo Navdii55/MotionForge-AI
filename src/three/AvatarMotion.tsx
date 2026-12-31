@@ -1,0 +1,79 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import { BufferAttribute, DynamicDrawUsage, Vector3 } from 'three';
+import type { Mesh, Object3D } from 'three';
+import { liveFrames } from '../services/liveCapture';
+import { MAX_POSE_AGE_MS } from './bodyRetarget';
+import type { BodyRetargeter, PerformerReference } from './bodyRetarget';
+import type { inspectAvatarRig } from './avatarRig';
+import type { BoneName } from '../types/motion';
+
+interface Props {
+  scene: Object3D;
+  rig: ReturnType<typeof inspectAvatarRig>;
+  driver: BodyRetargeter | null;
+  reference: PerformerReference | null;
+  selected: BoneName | null;
+  overlayColor: string;
+}
+
+export function AvatarMotion({ scene, rig, driver, reference, selected, overlayColor }: Props) {
+  const invalidate = useThree((state) => state.invalidate);
+  const marker = useRef<Mesh>(null);
+  const vertex = useMemo(() => new Vector3(), []);
+  const links = useMemo(() => new BufferAttribute(rig.links.slice(), 3).setUsage(DynamicDrawUsage), [rig]);
+
+  useEffect(() => {
+    driver?.reset();
+    invalidate();
+    if (!driver || !reference) return;
+    let expiry: ReturnType<typeof setTimeout>;
+    const onPose = () => {
+      clearTimeout(expiry);
+      invalidate();
+      if (liveFrames.pose) expiry = setTimeout(() => invalidate(), MAX_POSE_AGE_MS + 1);
+    };
+    liveFrames.renderListeners.add(onPose);
+    onPose();
+    return () => {
+      liveFrames.renderListeners.delete(onPose);
+      clearTimeout(expiry);
+    };
+  }, [driver, reference, invalidate]);
+
+  useFrame((_, dt) => {
+    const now = performance.now();
+    const pose = now - liveFrames.receivedAt < MAX_POSE_AGE_MS ? liveFrames.pose : null;
+    if (reference && driver?.step(pose, reference, now, dt)) invalidate();
+    if (!selected || !scene.parent) return;
+    scene.updateWorldMatrix(true, true);
+    let index = 0;
+    for (const [parent, child] of rig.edges) {
+      scene.parent.worldToLocal(parent.getWorldPosition(vertex));
+      links.setXYZ(index++, vertex.x, vertex.y, vertex.z);
+      scene.parent.worldToLocal(child.getWorldPosition(vertex));
+      links.setXYZ(index++, vertex.x, vertex.y, vertex.z);
+    }
+    links.needsUpdate = true;
+    const joint = rig.mappedNodes.get(selected);
+    if (marker.current && joint) scene.parent.worldToLocal(joint.getWorldPosition(marker.current.position));
+  });
+
+  return (
+    <>
+      <primitive object={scene} dispose={null} />
+      {selected && (
+        <lineSegments renderOrder={2} frustumCulled={false}>
+          <bufferGeometry><primitive object={links} attach="attributes-position" /></bufferGeometry>
+          <lineBasicMaterial color={overlayColor} depthTest={false} depthWrite={false} />
+        </lineSegments>
+      )}
+      {selected && rig.mappedNodes.has(selected) && (
+        <mesh ref={marker} renderOrder={3}>
+          <sphereGeometry args={[.016, 8, 6]} />
+          <meshBasicMaterial color="#FF642E" depthTest={false} depthWrite={false} />
+        </mesh>
+      )}
+    </>
+  );
+}

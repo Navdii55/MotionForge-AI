@@ -8,11 +8,12 @@ import type { LivePose, Metrics, RuntimePatch, TrackingConfig, TrackingStatus } 
 
 export const liveFrames = {
   pose: null as LivePose | null, renderFps: null as number | null, updateMs: null as number | null,
-  renderedAt: 0, renderListeners: new Set<() => void>(),
+  renderedAt: 0, receivedAt: 0, renderListeners: new Set<() => void>(),
 };
 function setPose(pose: LivePose | null) {
   if (liveFrames.pose === pose) return;
   liveFrames.pose = pose;
+  liveFrames.receivedAt = performance.now();
   liveFrames.renderListeners.forEach((invalidate) => invalidate());
 }
 let received = 0;

@@ -6,7 +6,11 @@ import { Button } from '@/src/components/ui/button';
 import { HUMANOID_BONE_HIERARCHY } from '@/src/data/skeletonTopology';
 import { useSettingsStore } from '@/src/stores/useSettingsStore';
 import { useStudioStore } from '@/src/stores/useStudioStore';
+import { liveFrames } from '@/src/services/liveCapture';
+import { AvatarMotion } from '@/src/three/AvatarMotion';
 import { AVATAR_BODY_MAP, inspectAvatarRig } from '@/src/three/avatarRig';
+import { BodyRetargeter, calibratePerformer, MAX_POSE_AGE_MS } from '@/src/three/bodyRetarget';
+import type { PerformerReference } from '@/src/three/bodyRetarget';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
 import type { BoneName, Vec3Tuple } from '@/src/types/motion';
 
@@ -36,6 +40,7 @@ function disposeAvatar(scene: Object3D) {
 interface LoadedAvatar {
   scene: Object3D;
   rig: ReturnType<typeof inspectAvatarRig>;
+  driver: BodyRetargeter | null;
   scale: number;
   offset: Vec3Tuple;
 }
@@ -46,11 +51,15 @@ export function AvatarFoundation() {
   const cameraResetNonce = useStudioStore((s) => s.cameraResetNonce);
   const setCameraPreset = useStudioStore((s) => s.setCameraPreset);
   const resetCamera = useStudioStore((s) => s.triggerCameraReset);
+  const liveSessionId = useStudioStore((s) => s.mode === 'live' && s.liveCaptureActive ? s.liveSessionId : null);
   const theme = useSettingsStore((s) => s.theme);
   const [avatar, setAvatar] = useState<LoadedAvatar | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [debug, setDebug] = useState(false);
   const [selected, setSelected] = useState<BoneName>('hips');
+  const [reference, setReference] = useState<PerformerReference | null>(null);
+  const [retargeting, setRetargeting] = useState(false);
+  const [calibrationError, setCalibrationError] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -71,7 +80,8 @@ export function AvatarFoundation() {
         if (!Number.isFinite(height) || height <= 0) throw new Error('The avatar has invalid bounds.');
         const center = bounds.getCenter(new Vector3());
         const scale = 1.8 / height;
-        setAvatar({ scene, rig, scale, offset: [-center.x * scale, -bounds.min.y * scale, -center.z * scale] });
+        const driver = rig.issues.length ? null : new BodyRetargeter(scene, rig);
+        setAvatar({ scene, rig, driver, scale, offset: [-center.x * scale, -bounds.min.y * scale, -center.z * scale] });
       } catch (cause) {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'The bundled rig could not be loaded.');
       }
@@ -86,6 +96,18 @@ export function AvatarFoundation() {
   const rig = avatar?.rig;
   const bone = rig?.bones.get(selected);
   const source = AVATAR_BODY_MAP[selected].anchor;
+  const calibrated = reference?.session === liveSessionId ? reference : null;
+  const driving = retargeting && calibrated !== null;
+  const calibrate = () => {
+    const pose = liveFrames.pose;
+    const next = pose && pose.session_id === liveSessionId && performance.now() - liveFrames.receivedAt < MAX_POSE_AGE_MS
+      ? calibratePerformer(pose) : null;
+    setCalibrationError(!next);
+    if (next) {
+      setReference(next);
+      setRetargeting(false);
+    }
+  };
   return (
     <div className="flex h-full min-h-0 flex-col overflow-auto sm:flex-row">
       <aside className="max-h-60 shrink-0 overflow-auto border-b border-[var(--mf-border)] bg-[var(--mf-surface)] p-3 sm:max-h-none sm:w-72 sm:border-b-0 sm:border-r">
@@ -97,6 +119,23 @@ export function AvatarFoundation() {
               {rig.bones.size}/{HUMANOID_BONE_HIERARCHY.length} body roles · {rig.skinJointCount} skin joints
               <span className="block text-[var(--mf-text-muted)]">{rig.reference && !rig.issues.length ? 'Rest reference ready' : 'Rig compatibility check failed'}</span>
             </p>
+            <div className="mb-3 space-y-2 border-b border-[var(--mf-border)] pb-3">
+              <p role="status" className="text-xs text-[var(--mf-text-muted)]">
+                {!liveSessionId ? 'Start Live Capture to retarget.'
+                  : calibrated ? 'Performer calibrated for this session.'
+                    : 'Face the camera. Stand upright with arms at your sides and your whole body visible.'}
+              </p>
+              {calibrationError && liveSessionId && <p role="alert" className="text-xs text-[#d85a40]">
+                Calibration needs a clear neutral pose. Check that your shoulders, arms, hips and legs are visible.
+              </p>}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" disabled={!liveSessionId || !avatar?.driver} onClick={calibrate}>Calibrate</Button>
+                <Button size="sm" disabled={!calibrated || !avatar?.driver} onClick={() => setRetargeting(!driving)}>
+                  {driving ? 'Stop Retargeting' : 'Start Retargeting'}
+                </Button>
+                <Button size="sm" variant="secondary" disabled={!driving} onClick={() => setRetargeting(false)}>Reset Pose</Button>
+              </div>
+            </div>
             {rig.issues.length > 0 && <ul className="my-2 text-xs text-[#d85a40]" aria-label="Rig compatibility issues">
               {rig.issues.map((issue) => <li key={issue}>{issue}</li>)}
             </ul>}
@@ -121,7 +160,7 @@ export function AvatarFoundation() {
       </aside>
       <section className="relative flex min-h-80 min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--mf-border)] bg-[var(--mf-surface)] p-2">
-          <h2 className="mr-auto font-display text-xs font-semibold">Avatar Mode · Rest Pose</h2>
+          <h2 className="mr-auto font-display text-xs font-semibold">Avatar Mode · {driving ? 'Live Retargeting' : 'Rest Pose'}</h2>
           <select aria-label="Avatar camera view" className="rounded border border-[var(--mf-border)] bg-[var(--mf-bg)] p-1.5 text-xs"
             value={cameraPreset} onChange={(event) => setCameraPreset(event.target.value as typeof cameraPreset)}>
             {cameraViews.map((view) => <option key={view} value={view}>{view}</option>)}
@@ -135,21 +174,9 @@ export function AvatarFoundation() {
           <StudioCanvas cameraPreset={cameraPreset} cameraResetNonce={cameraResetNonce} showFloorGrid onDemand>
             {avatar && (
               <group position={avatar.offset} scale={avatar.scale}>
-                <primitive object={avatar.scene} dispose={null} />
-                {debug && (
-                  <lineSegments renderOrder={2}>
-                    <bufferGeometry>
-                      <bufferAttribute attach="attributes-position" args={[avatar.rig.links, 3]} />
-                    </bufferGeometry>
-                    <lineBasicMaterial color={theme === 'dark' ? '#B9F568' : '#4D8B16'} depthTest={false} depthWrite={false} />
-                  </lineSegments>
-                )}
-                {debug && bone && (
-                  <mesh position={bone.scenePosition} renderOrder={3}>
-                    <sphereGeometry args={[.016, 8, 6]} />
-                    <meshBasicMaterial color="#FF642E" depthTest={false} depthWrite={false} />
-                  </mesh>
-                )}
+                <AvatarMotion scene={avatar.scene} rig={avatar.rig} driver={avatar.driver}
+                  reference={driving ? calibrated : null} selected={debug ? selected : null}
+                  overlayColor={theme === 'dark' ? '#B9F568' : '#4D8B16'} />
               </group>
             )}
           </StudioCanvas>
