@@ -416,7 +416,15 @@ Start the backend and Vite with the Phase 5 commands above. In **Live AI**, star
 
 Raise each arm in turn, bend both elbows, squat, and lift each leg. Turn on **Rig Overlay** and select a limb to inspect its hierarchy while it moves. Briefly hide a limb or step out of frame, then return. Weak observations hold briefly and blend toward rest. **Reset Pose** stops avatar motion and restores the rest pose while keeping calibration for the active session. Exit and reopen Avatar Mode to check that Live Capture keeps running. Reopening the viewport requires avatar calibration again.
 
-The viewer uses stabilized body points when available and converts anatomical directions into parent-local quaternions using the bundled rig's rest transforms. Segment swing drives wrists and feet from body landmarks and toes follow their feet. Root position stays fixed because the stream is hip-relative. Axial twist is approximate. There is no finger animation, IK or foot locking.
+The viewer uses stabilized body points when available and converts anatomical directions into parent-local quaternions using the bundled rig's rest transforms. Segment swing drives feet and provides the wrist fallback. Toes follow their feet. Root position stays fixed because the stream is hip-relative.
+
+## Phase 6.3 Live hand retargeting
+
+Enable hand tracking in Live Capture and leave **Hand Retargeting** enabled in Avatar Mode. During **Calibrate**, stand in the same neutral body pose with both hands open at your sides, palms facing the camera and fingers visible. Each hand calibrates independently. Check the Left and Right readiness labels and recalibrate if a hand is missing. Body retargeting remains available with either hand uncalibrated.
+
+Select **Start Retargeting**. Try an open palm, fist, index point, peace sign, thumbs up, isolated finger bends and wrist turns. Use different gestures on both hands, briefly hide one hand, and bring it back. Turn on **Rig Overlay** and select a finger bone in the inspector. Toggle **Hand Retargeting** off to return the fingers to rest while body retargeting continues.
+
+The rig maps three rotating segments per digit across both hands, with the ten leaf bones used as fingertip endpoints. Each wrist uses the reconstructed palm orientation when reliable. Parent-local finger bend and spread are measured relative to the open-hand reference and limited before interpolation. A missing or weak hand briefly holds its finger rotations, then eases to rest. Occlusion, depth error and sparsely sampled hands can reduce fidelity. Thumb opposition and axial roll are approximate. Finger contact, IK and foot locking are outside this phase.
 
 ## Operating Modes
 

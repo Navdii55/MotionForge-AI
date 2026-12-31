@@ -28,6 +28,18 @@ export const AVATAR_BODY_MAP: Record<BoneName, { node: string; anchor: Anchor }>
   right_toe: { node: 'ball_r', anchor: [32] },
 };
 
+export const HAND_SIDES = ['left', 'right'] as const;
+export type HandSide = typeof HAND_SIDES[number];
+export const AVATAR_FINGER_MAP = HAND_SIDES.flatMap((side) =>
+  (['thumb', 'index', 'middle', 'ring', 'pinky'] as const).flatMap((digit, index) =>
+    [0, 1, 2].map((segment) => {
+      const suffix = side === 'left' ? 'l' : 'r';
+      const from = index * 4 + segment + 1;
+      return { side, digit, segment, from, to: from + 1, node: `${digit}_0${segment + 1}_${suffix}`,
+        child: segment === 2 ? `${digit}_04_leaf_${suffix}` : `${digit}_0${segment + 2}_${suffix}`,
+        label: `${side === 'left' ? 'Left' : 'Right'} ${digit === 'pinky' ? 'little' : digit} ${segment + 1}` };
+    })));
+
 export function trackingAnchor(role: BoneName, joints: ReadonlyMap<number, Vec3Tuple | null>): Vec3Tuple | null {
   const mean = (ids: readonly number[]) => {
     const result = new Vector3();
@@ -111,7 +123,21 @@ export function inspectAvatarRig(root: Object3D, mapping = AVATAR_BODY_MAP) {
     [...parent.getWorldPosition(new Vector3()).toArray(), ...child.getWorldPosition(new Vector3()).toArray()]));
   const reference = restReference(bones);
   if (!reference) issues.push('The rig could not establish a non-degenerate rest reference.');
-  return { bones, mappedNodes, edges, links, issues, reference, skinJointCount: skinBones.size };
+  const fingers = new Map<string, { bone: Bone; tip: Bone; localRotation: QuaternionTuple }>();
+  const fingerIssues: string[] = [];
+  for (const entry of AVATAR_FINGER_MAP) {
+    const hand = mappedNodes.get(`${entry.side}_hand`);
+    const parent = entry.segment === 0 ? hand : fingers.get(AVATAR_FINGER_MAP
+      .find((other) => other.side === entry.side && other.to === entry.from)?.node ?? '')?.bone;
+    const bone = parent?.children.find((child): child is Bone =>
+      child instanceof Bone && child.name === entry.node && skinBones.has(child));
+    const tip = bone?.children.find((child): child is Bone =>
+      child instanceof Bone && child.name === entry.child && skinBones.has(child));
+    if (bone && tip && tip.position.lengthSq() > 1e-8) {
+      fingers.set(entry.node, { bone, tip, localRotation: bone.quaternion.toArray() });
+    } else fingerIssues.push(entry.label);
+  }
+  return { bones, mappedNodes, fingers, fingerIssues, edges, links, issues, reference, skinJointCount: skinBones.size };
 }
 
 function restReference(bones: ReadonlyMap<BoneName, RestBone>): RestReference | null {

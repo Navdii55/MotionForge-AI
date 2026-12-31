@@ -8,11 +8,11 @@ import { useSettingsStore } from '@/src/stores/useSettingsStore';
 import { useStudioStore } from '@/src/stores/useStudioStore';
 import { liveFrames } from '@/src/services/liveCapture';
 import { AvatarMotion } from '@/src/three/AvatarMotion';
-import { AVATAR_BODY_MAP, inspectAvatarRig } from '@/src/three/avatarRig';
+import { AVATAR_BODY_MAP, AVATAR_FINGER_MAP, inspectAvatarRig } from '@/src/three/avatarRig';
 import { BodyRetargeter, calibratePerformer, MAX_POSE_AGE_MS } from '@/src/three/bodyRetarget';
 import type { PerformerReference } from '@/src/three/bodyRetarget';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
-import type { BoneName, Vec3Tuple } from '@/src/types/motion';
+import type { Vec3Tuple } from '@/src/types/motion';
 
 const asset = `${import.meta.env.BASE_URL}src/assets/avatars/superhero-male.glb`;
 const cameraViews = ['perspective', 'front', 'side', 'rear'] as const;
@@ -56,7 +56,8 @@ export function AvatarFoundation() {
   const [avatar, setAvatar] = useState<LoadedAvatar | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [debug, setDebug] = useState(false);
-  const [selected, setSelected] = useState<BoneName>('hips');
+  const [selected, setSelected] = useState('hips');
+  const [handsEnabled, setHandsEnabled] = useState(true);
   const [reference, setReference] = useState<PerformerReference | null>(null);
   const [retargeting, setRetargeting] = useState(false);
   const [calibrationError, setCalibrationError] = useState(false);
@@ -94,8 +95,12 @@ export function AvatarFoundation() {
   }, []);
 
   const rig = avatar?.rig;
-  const bone = rig?.bones.get(selected);
-  const source = AVATAR_BODY_MAP[selected].anchor;
+  const bodyRole = HUMANOID_BONE_HIERARCHY.find(({ name }) => name === selected)?.name;
+  const bodyBone = bodyRole ? rig?.bones.get(bodyRole) : null;
+  const finger = rig?.fingers.get(selected);
+  const fingerRole = AVATAR_FINGER_MAP.find(({ node }) => node === selected);
+  const selectedNode = bodyRole ? rig?.mappedNodes.get(bodyRole) : finger?.bone;
+  const source = bodyRole ? AVATAR_BODY_MAP[bodyRole].anchor : null;
   const calibrated = reference?.session === liveSessionId ? reference : null;
   const driving = retargeting && calibrated !== null;
   const calibrate = () => {
@@ -116,7 +121,7 @@ export function AvatarFoundation() {
         {rig && (
           <>
             <p role="status" className="my-3 text-xs">
-              {rig.bones.size}/{HUMANOID_BONE_HIERARCHY.length} body roles · {rig.skinJointCount} skin joints
+              {rig.bones.size}/{HUMANOID_BONE_HIERARCHY.length} body roles · {rig.fingers.size}/{AVATAR_FINGER_MAP.length} finger bones
               <span className="block text-[var(--mf-text-muted)]">{rig.reference && !rig.issues.length ? 'Rest reference ready' : 'Rig compatibility check failed'}</span>
             </p>
             <div className="mb-3 space-y-2 border-b border-[var(--mf-border)] pb-3">
@@ -125,6 +130,11 @@ export function AvatarFoundation() {
                   : calibrated ? 'Performer calibrated for this session.'
                     : 'Face the camera. Stand upright with arms at your sides and your whole body visible.'}
               </p>
+              {handsEnabled && liveSessionId && <p className="text-xs text-[var(--mf-text-muted)]">
+                {calibrated ? `Hands calibrated · Left ${calibrated.hands.left ? 'ready' : 'unavailable'} · Right ${calibrated.hands.right ? 'ready' : 'unavailable'}`
+                  : 'Keep both hands open and fingers visible during calibration.'}
+                {calibrated && (!calibrated.hands.left || !calibrated.hands.right) && ' Show open palms and recalibrate to add a missing hand.'}
+              </p>}
               {calibrationError && liveSessionId && <p role="alert" className="text-xs text-[#d85a40]">
                 Calibration needs a clear neutral pose. Check that your shoulders, arms, hips and legs are visible.
               </p>}
@@ -134,25 +144,32 @@ export function AvatarFoundation() {
                   {driving ? 'Stop Retargeting' : 'Start Retargeting'}
                 </Button>
                 <Button size="sm" variant="secondary" disabled={!driving} onClick={() => setRetargeting(false)}>Reset Pose</Button>
+                <Button size="sm" variant={handsEnabled ? 'primary' : 'secondary'} aria-pressed={handsEnabled} disabled={!rig.fingers.size}
+                  onClick={() => setHandsEnabled(!handsEnabled)}>Hand Retargeting</Button>
               </div>
             </div>
             {rig.issues.length > 0 && <ul className="my-2 text-xs text-[#d85a40]" aria-label="Rig compatibility issues">
               {rig.issues.map((issue) => <li key={issue}>{issue}</li>)}
             </ul>}
-            <label className="block text-xs" htmlFor="avatar-rig-bone">Mapped body bone</label>
+            {rig.fingerIssues.length > 0 && <p className="my-2 text-xs text-[#d85a40]">Unavailable fingers · {rig.fingerIssues.join(', ')}</p>}
+            <label className="block text-xs" htmlFor="avatar-rig-bone">Mapped bone</label>
             <select id="avatar-rig-bone" className="mt-1 w-full rounded border border-[var(--mf-border)] bg-[var(--mf-bg)] p-1.5 text-xs"
-              value={selected} onChange={(event) => setSelected(event.target.value as BoneName)}>
-              {HUMANOID_BONE_HIERARCHY.map(({ label, name }) =>
-                <option key={name} value={name}>{label}{rig.bones.has(name) ? '' : ' (unavailable)'}</option>)}
+              value={selected} onChange={(event) => setSelected(event.target.value)}>
+              <optgroup label="Body">{HUMANOID_BONE_HIERARCHY.map(({ label, name }) =>
+                <option key={name} value={name}>{label}{rig.bones.has(name) ? '' : ' (unavailable)'}</option>)}</optgroup>
+              <optgroup label="Fingers">{AVATAR_FINGER_MAP.map(({ label, node }) =>
+                <option key={node} value={node}>{label}{rig.fingers.has(node) ? '' : ' (unavailable)'}</option>)}</optgroup>
             </select>
             <dl className="mt-3 space-y-2 text-xs">
-              <div><dt className="text-[var(--mf-text-muted)]">Rig bone</dt><dd>{bone?.name ?? 'Unavailable'}</dd></div>
-              <div><dt className="text-[var(--mf-text-muted)]">Parent node</dt><dd>{bone?.parent ?? 'Unavailable'}</dd></div>
-              <div><dt className="text-[var(--mf-text-muted)]">Landmark anchor</dt><dd>{'torso' in source
+              <div><dt className="text-[var(--mf-text-muted)]">Rig bone</dt><dd>{selectedNode?.name ?? 'Unavailable'}</dd></div>
+              <div><dt className="text-[var(--mf-text-muted)]">Parent node</dt><dd>{selectedNode?.parent?.name ?? 'Unavailable'}</dd></div>
+              <div><dt className="text-[var(--mf-text-muted)]">Landmark anchor</dt><dd>{fingerRole
+                ? `${fingerRole.side} hand IDs ${fingerRole.from} → ${fingerRole.to}`
+                : source && 'torso' in source
                 ? `Hip to shoulder midpoint · ${Math.round(source.torso * 100)}%`
-                : `Body ID${source.length === 1 ? '' : 's'} ${source.join(' / ')}`}</dd></div>
+                : source && `Body ID${source.length === 1 ? '' : 's'} ${source.join(' / ')}`}</dd></div>
               <div><dt className="text-[var(--mf-text-muted)]">Local rest rotation (xyzw)</dt>
-                <dd className="font-mono">{bone?.localRotation.map((n) => n.toFixed(3)).join(' / ') ?? 'Unavailable'}</dd>
+                <dd className="font-mono">{(bodyBone?.localRotation ?? finger?.localRotation)?.map((n) => n.toFixed(3)).join(' / ') ?? 'Unavailable'}</dd>
               </div>
             </dl>
           </>
@@ -175,7 +192,8 @@ export function AvatarFoundation() {
             {avatar && (
               <group position={avatar.offset} scale={avatar.scale}>
                 <AvatarMotion scene={avatar.scene} rig={avatar.rig} driver={avatar.driver}
-                  reference={driving ? calibrated : null} selected={debug ? selected : null}
+                  reference={driving ? calibrated : null} selected={selectedNode ?? null} debug={debug}
+                  fingerSelected={!!finger} handsEnabled={handsEnabled}
                   overlayColor={theme === 'dark' ? '#B9F568' : '#4D8B16'} />
               </group>
             )}

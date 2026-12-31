@@ -199,3 +199,133 @@ test('pelvis and chest follow a stabilized body turn without double-applying par
     assert.ok(bone.getWorldQuaternion(new Quaternion()).normalize().angleTo(rotation) < .015, bone.name);
   }
 });
+
+const degrees = (n) => n * Math.PI / 180;
+const open = [0, 0, 0];
+const curl = [57, 114, 158];
+
+function handPacket(side, { bends = {}, spreads = {}, wristRotation = new Quaternion(), missing = [], score = .96 } = {}) {
+  const sign = side === 'left' ? 1 : -1;
+  const points = [[0, new Vector3()]];
+  const names = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+  for (const [index, digit] of names.entries()) {
+    const base = new Vector3([.031, .031, 0, -.019, -.033][index] * sign, [.021, .071, .08, .076, .061][index], 0);
+    points.push([index * 4 + 1, base.clone()]);
+    for (const [segment, length] of [.028, .021, .016].entries()) {
+      const flex = degrees(bends[digit]?.[segment] ?? 0);
+      const spread = degrees((spreads[digit] ?? 0) + (digit === 'thumb' ? 35 : 0));
+      base.add(new Vector3(sign * Math.sin(spread) * Math.cos(flex), Math.cos(spread) * Math.cos(flex), Math.sin(flex)).multiplyScalar(length));
+      points.push([index * 4 + segment + 2, base.clone()]);
+    }
+  }
+  const wrist = new Vector3(...neutral[side === 'left' ? 15 : 16]);
+  const down = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI);
+  return { seq: 1, t_ms: 100, body_wrist_id: side === 'left' ? 15 : 16, handedness_score: score,
+    model_handedness: side === 'left' ? 'Right' : 'Left',
+    landmarks: points.filter(([id]) => !missing.includes(id)).reverse().map(([id, value]) => ({
+      id, valid: true, canonical: value.applyQuaternion(down).applyQuaternion(wristRotation).add(wrist).toArray(),
+    })) };
+}
+
+function handsPose(left, right, changes = {}) {
+  return { ...pose(changes), seq: 1, t_ms: 100, hands: {
+    left: left === null ? null : handPacket('left', left),
+    right: right === null ? null : handPacket('right', right),
+  } };
+}
+
+test('the bundled skin maps 15 actuated phalanges and five tip endpoints per hand', async () => {
+  const { scene } = await load();
+  const { fingers, fingerIssues, mappedNodes } = inspectAvatarRig(scene);
+  assert.deepEqual(fingerIssues, []);
+  assert.equal(fingers.size, 30);
+  for (const suffix of ['l', 'r']) {
+    const wrist = mappedNodes.get(suffix === 'l' ? 'left_hand' : 'right_hand');
+    for (const digit of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+      assert.equal(fingers.get(`${digit}_01_${suffix}`).bone.parent, wrist);
+      assert.equal(fingers.get(`${digit}_03_${suffix}`).tip.name, `${digit}_04_leaf_${suffix}`);
+    }
+  }
+});
+
+test('open palms, fists, index point, peace, thumbs up and isolated fingers drive both anatomical sides', async () => {
+  const { scene } = await load();
+  const rig = inspectAvatarRig(scene);
+  const driver = new BodyRetargeter(scene, rig);
+  const neutralPose = handsPose({}, {});
+  const reference = calibratePerformer(neutralPose);
+  assert.equal(reference.hands.left.size, 15);
+  assert.equal(reference.hands.right.size, 15);
+  const rest = new Map([...rig.fingers].map(([name, { bone }]) => [name, bone.quaternion.clone().normalize()]));
+  const positions = [...rig.fingers.values()].map(({ bone, tip }) => [bone.position.toArray(), tip.position.toArray()]);
+  let now = 0;
+  const drive = (packet, enabled = true, steps = 44) => {
+    for (let i = 0; i < steps; i++) driver.step(packet, reference, now += 16, .016, enabled);
+  };
+  const flex = (digit, side, segment = '02') => {
+    const node = `${digit}_${segment}_${side}`;
+    return rig.fingers.get(node).bone.quaternion.clone().normalize().angleTo(rest.get(node));
+  };
+  const all = Object.fromEntries(['thumb', 'index', 'middle', 'ring', 'pinky'].map((digit) => [digit, curl]));
+  drive(neutralPose);
+  assert.ok(flex('index', 'l') < .01);
+  drive(handsPose({ bends: all }, { bends: { ...all, index: open } }));
+  assert.ok(flex('index', 'l') > .7 && flex('index', 'r') < .01);
+  assert.ok(flex('ring', 'l') > .7 && flex('ring', 'r') > .7);
+  drive(handsPose({ bends: { ...all, index: open, middle: open }, spreads: { index: 16, middle: -12 } },
+    { bends: { ...all, thumb: open }, spreads: { thumb: 25 } }));
+  assert.ok(flex('index', 'l') < .01 && flex('middle', 'l') < .01 && flex('pinky', 'l') > .7);
+  assert.ok(flex('index', 'l', '01') > .15);
+  assert.ok(flex('thumb', 'r') < .01 && flex('thumb', 'r', '01') > .2 && flex('middle', 'r') > .7);
+  drive(handsPose({ bends: { ring: curl } }, {}));
+  assert.ok(flex('ring', 'l') > .7 && flex('middle', 'l') < .01 && flex('ring', 'r') < .01);
+  drive(handsPose({ bends: { ring: curl } }, {}), false);
+  assert.ok(flex('ring', 'l') < .01);
+  assert.deepEqual([...rig.fingers.values()].map(({ bone, tip }) => [bone.position.toArray(), tip.position.toArray()]), positions);
+  assert.ok([...rig.fingers.values()].every(({ bone }) => Math.abs(bone.quaternion.lengthSq() - 1) < 1e-5));
+});
+
+test('wrist rotation and temporary hand loss stay independent of body tracking and the other hand', async () => {
+  const { scene } = await load();
+  const rig = inspectAvatarRig(scene);
+  const driver = new BodyRetargeter(scene, rig);
+  const reference = calibratePerformer(handsPose({}, {}));
+  const wrist = rig.mappedNodes.get('left_hand');
+  const arm = rig.mappedNodes.get('left_upper_arm');
+  const left = rig.fingers.get('index_02_l').bone;
+  const right = rig.fingers.get('index_02_r').bone;
+  const rest = left.quaternion.clone().normalize();
+  const rightRest = right.quaternion.clone().normalize();
+  let now = 0;
+  const drive = (p, steps = 44) => {
+    for (let i = 0; i < steps; i++) driver.step(p, reference, now += 16, .016, true);
+  };
+  const curlWrist = { bends: { index: curl } };
+  drive(handsPose(curlWrist, curlWrist));
+  const armDown = arm.quaternion.clone().normalize();
+  const neutralWrist = wrist.getWorldQuaternion(new Quaternion()).normalize();
+  const wristRotation = new Quaternion().setFromAxisAngle(new Vector3(0, -1, 0), .62);
+  drive(handsPose({ ...curlWrist, wristRotation }, curlWrist));
+  assert.ok(wrist.getWorldQuaternion(new Quaternion()).normalize().angleTo(neutralWrist) > .44);
+  assert.ok(left.quaternion.angleTo(rest) > .7);
+  drive(handsPose(null, curlWrist), 4);
+  assert.ok(left.quaternion.angleTo(rest) > .7);
+  const armRaised = { 13: [.47, .52, 0], 15: [.47, .77, .03] };
+  drive(handsPose({ ...curlWrist, score: .2 }, curlWrist, armRaised));
+  assert.ok(left.quaternion.clone().normalize().angleTo(rest) < .01);
+  assert.ok(right.quaternion.angleTo(rightRest) > .7);
+  assert.ok(arm.quaternion.angleTo(armDown) > .4);
+  drive(handsPose(curlWrist, curlWrist));
+  assert.ok(left.quaternion.angleTo(rest) > .7);
+});
+
+test('hand calibration and updates reject folded, incomplete or stale hand observations', () => {
+  const fixture = handsPose({ bends: { index: curl } }, { missing: [20] });
+  assert.deepEqual(calibratePerformer(fixture).hands, {});
+  const stale = handsPose({}, {});
+  stale.hands.left.t_ms--;
+  stale.hands.right.body_wrist_id = 15;
+  assert.deepEqual(calibratePerformer(stale).hands, {});
+  const one = handsPose({}, null);
+  assert.deepEqual(Object.keys(calibratePerformer(one).hands), ['left']);
+});

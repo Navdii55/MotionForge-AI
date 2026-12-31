@@ -3,6 +3,8 @@ import type { Bone, Object3D } from 'three';
 import { HUMANOID_BONE_HIERARCHY } from '../data/skeletonTopology.ts';
 import { trackingAnchor } from './avatarRig.ts';
 import type { inspectAvatarRig } from './avatarRig.ts';
+import { calibrateHands, HandRetargeter, observeHand } from './handRetarget.ts';
+import type { HandReferences } from './handRetarget.ts';
 import type { BoneName, Vec3Tuple } from '../types/motion';
 import type { LivePose } from '../types/tracking';
 
@@ -72,6 +74,7 @@ interface Orientation {
 export interface PerformerReference extends Orientation {
   session: string;
   shoulders: ReadonlyMap<BoneName, Vector3>;
+  hands: HandReferences;
 }
 
 export function calibratePerformer(pose: LivePose): PerformerReference | null {
@@ -86,7 +89,7 @@ export function calibratePerformer(pose: LivePose): PerformerReference | null {
       if (!upper || !lower || upper.dot(up) > -.78 || upper.dot(lower) < .82) return null;
     }
   }
-  return { session: pose.session_id, pelvis, torso, head, shoulders: aims };
+  return { session: pose.session_id, pelvis, torso, head, shoulders: aims, hands: calibrateHands(pose) };
 }
 
 interface RestJoint {
@@ -111,9 +114,13 @@ export class BodyRetargeter {
   private readonly displayRotation = new Quaternion();
   private readonly target = new Quaternion();
   private readonly aim = new Vector3();
+  private readonly fingers: HandRetargeter;
+  private hands: Record<'left' | 'right', ReturnType<typeof observeHand>> = { left: null, right: null };
+  private handsEnabled = false;
 
   constructor(scene: Object3D, rig: ReturnType<typeof inspectAvatarRig>) {
     this.scene = scene;
+    this.fingers = new HandRetargeter(rig);
     this.toRig = new Quaternion(...rig.reference?.canonicalToRig ?? [0, 0, 0, 1]);
     for (const { name: role } of HUMANOID_BONE_HIERARCHY) {
       const bone = rig.mappedNodes.get(role);
@@ -130,6 +137,8 @@ export class BodyRetargeter {
 
   reset() {
     this.lastPose = this.sample = null;
+    this.hands = { left: null, right: null };
+    this.fingers.reset();
     for (const joint of this.joints) {
       joint.bone.quaternion.copy(joint.local);
       joint.target.copy(joint.local);
@@ -137,10 +146,16 @@ export class BodyRetargeter {
     }
   }
 
-  step(pose: LivePose | null, reference: PerformerReference, now: number, dt: number) {
-    if (pose !== this.lastPose) {
+  step(pose: LivePose | null, reference: PerformerReference, now: number, dt: number, handsEnabled = false) {
+    if (pose !== this.lastPose || handsEnabled !== this.handsEnabled) {
       this.lastPose = pose;
-      this.sample = pose?.session_id === reference.session ? geometry(observe(pose, .55)) : null;
+      this.handsEnabled = handsEnabled;
+      const current = pose?.session_id === reference.session ? pose : null;
+      this.sample = current ? geometry(observe(current, .55)) : null;
+      this.hands = {
+        left: handsEnabled && reference.hands.left ? observeHand(current, 'left') : null,
+        right: handsEnabled && reference.hands.right ? observeHand(current, 'right') : null,
+      };
     }
     const sample = this.sample;
     const adapter = this.toRig.clone().multiply(reference.pelvis.clone().invert());
@@ -154,6 +169,10 @@ export class BodyRetargeter {
       hips: pelvis, spine: torso && pelvis?.clone().slerp(torso, .45), chest: torso,
       neck: head && torso?.clone().slerp(head, .35), head,
     };
+    const wrists = {
+      left_hand: this.fingers.wrist('left', this.hands.left, adapter),
+      right_hand: this.fingers.wrist('right', this.hands.right, adapter),
+    };
     this.displayRotation.identity();
     this.scene.parent?.getWorldQuaternion(this.displayRotation);
     const blend = 1 - Math.exp(-Math.min(.05, Math.max(0, dt)) / .085);
@@ -162,9 +181,15 @@ export class BodyRetargeter {
       const { role, bone, local, world, axis, target } = joint;
       if (!axis && !(role in frames)) continue;
       bone.parent!.getWorldQuaternion(this.parentInverse).invert().multiply(this.displayRotation);
+      const wrist = role === 'left_hand' || role === 'right_hand' ? wrists[role] : null;
       const rotation = frames[role];
       const trackedAim = sample?.aims.get(role);
-      if (rotation) {
+      if (wrist) {
+        target.copy(this.parentInverse).multiply(wrist).normalize();
+        const angle = local.angleTo(target);
+        if (angle > 2.35) target.slerp(local, 1 - 2.35 / angle).normalize();
+        joint.seenAt = now;
+      } else if (rotation) {
         target.copy(this.parentInverse).multiply(rotation).multiply(world);
         joint.seenAt = now;
       } else if (axis && trackedAim) {
@@ -194,6 +219,6 @@ export class BodyRetargeter {
       } else if (angle > 0) bone.quaternion.copy(goal);
       if (age > 0 && age <= 160) animating = true;
     }
-    return animating;
+    return this.fingers.step(this.hands, reference.hands, handsEnabled, now, blend) || animating;
   }
 }
