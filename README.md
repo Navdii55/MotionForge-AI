@@ -434,6 +434,14 @@ Compare the controls while reaching and bending your elbows, squatting with both
 
 Root Motion estimates bounded lateral and vertical travel from the calibrated image-space pelvis and body span. Camera motion, perspective and changes in depth can affect this estimate. It does not estimate absolute room position or forward travel. Foot Locking estimates contact near the calibrated level plane and releases on motion, reach limits or low confidence. Sloped surfaces and deliberate low sliding are outside the level-ground model.
 
+## Phase 6.5 Custom avatar import
+
+Use **Import Avatar** in Avatar Studio or drag one avatar file onto the import area in Preview or the Avatar Mode viewport. The file stays in the browser. Use a glTF 2.0 **GLB** or **GLTF** with embedded buffers and PNG or JPEG textures. The limits are 32 MiB per file, 250,000 rendered vertices, 2,048 pixels per texture dimension and 16 megapixels across images. Apply mirrored or nonuniform armature scales before export so the joint transforms use positive uniform scales.
+
+The mapping panel reports coverage out of 21 body roles and 30 finger roles. Hips, spine and both arm and leg chains are required for full-body retargeting. Chest, neck, head, clavicles, toes and fingers are optional. Mixamo names and Blender-style side suffixes are recognized. To correct a mapping, select a role under **Mapped bone**, then choose an available **Assign skin bone** entry. Incompatible ancestry and duplicate bindings cannot drive the rig. A rig missing optional finger chains still supports body motion.
+
+The studio frames and orients the custom model from its mapped rest skeleton. A-poses and T-poses use their original geometry, materials and bone lengths. After import, a mapping edit, or **Reset to Default Avatar**, click **Calibrate** again before starting retargeting. An active Live session stays open while the avatar changes. Imports stay in the current Avatar Mode visit. Embedded animation clips and compressed mesh or texture extensions are outside this phase.
+
 ## Operating Modes
 
 1. **Preview Mode**

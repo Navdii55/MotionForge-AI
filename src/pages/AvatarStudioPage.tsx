@@ -1,11 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Crosshair, RotateCcw, Upload, UserCheck } from 'lucide-react';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Crosshair, RotateCcw, Upload, UserCheck } from 'lucide-react';
 import { AVATAR_PRESETS } from '@/src/data/avatars';
 import { HUMANOID_BONE_HIERARCHY } from '@/src/data/skeletonTopology';
 import { useActiveFrame } from '@/src/hooks/useActiveFrame';
 import { hasLiveCapability, useStudioStore } from '@/src/stores/useStudioStore';
-import { ArticulatedAvatar, inspectGlbCompatibility } from '@/src/three/ArticulatedAvatar';
+import { ArticulatedAvatar } from '@/src/three/ArticulatedAvatar';
 import { SkeletonVisualizer } from '@/src/three/SkeletonVisualizer';
 import { StudioCanvas } from '@/src/three/StudioCanvas';
 import { Button } from '@/src/components/ui/button';
@@ -25,10 +24,13 @@ const MATERIAL_SWATCHES = [
 
 export const AvatarStudioPage: React.FC = () => {
   const avatarMode = useStudioStore((s) => s.avatarMode);
-  return avatarMode ? <AvatarFoundation /> : <PreviewAvatarStudio />;
+  const setAvatarMode = useStudioStore((s) => s.setAvatarMode);
+  const [file, setFile] = useState<File>();
+  return avatarMode ? <AvatarFoundation initialFile={file} onFileConsumed={() => setFile(undefined)} />
+    : <PreviewAvatarStudio importAvatar={(selected) => { setFile(selected); setAvatarMode(true); }} />;
 };
 
-const PreviewAvatarStudio: React.FC = () => {
+const PreviewAvatarStudio: React.FC<{ importAvatar: (file: File) => void }> = ({ importAvatar }) => {
   const mode = useStudioStore((s) => s.mode);
   const calibrationAvailable = useStudioStore((s) => hasLiveCapability(s, 'calibration'));
   const liveCaptureActive = useStudioStore((s) => s.liveCaptureActive);
@@ -48,7 +50,6 @@ const PreviewAvatarStudio: React.FC = () => {
 
   const setAvatarConfig = useStudioStore((s) => s.setAvatarConfig);
   const setTrackingControl = useStudioStore((s) => s.setTrackingControl);
-  const setCustomGlb = useStudioStore((s) => s.setCustomGlb);
   const setBoneMapEntry = useStudioStore((s) => s.setBoneMapEntry);
   const calibrateSession = useStudioStore((s) => s.calibrateSession);
   const clearCalibration = useStudioStore((s) => s.clearCalibration);
@@ -59,51 +60,12 @@ const PreviewAvatarStudio: React.FC = () => {
 
   const { frame } = useActiveFrame();
   const glbInputRef = useRef<HTMLInputElement | null>(null);
-  const [glbError, setGlbError] = useState<string | null>(null);
   const [calibMsg, setCalibMsg] = useState<string | null>(null);
 
   const calibrateDisabled =
     mode === 'live'
       ? !calibrationAvailable || !liveCaptureActive
       : !frame;
-
-  const handleGlbUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setGlbError(null);
-
-    try {
-      const buffer = await file.arrayBuffer();
-      const loader = new GLTFLoader();
-      loader.parse(
-        buffer,
-        '',
-        (gltf) => {
-          const inspection = inspectGlbCompatibility(gltf.scene);
-          const url = URL.createObjectURL(file);
-          setCustomGlb({
-            id: `glb_${Date.now()}`,
-            name: file.name,
-            objectUrl: url,
-            bonesFound: inspection.bonesFound,
-            hasSkinnedMesh: inspection.hasSkinnedMesh,
-            isCompatibleRig: inspection.isCompatibleRig,
-            compatibilityNote: inspection.compatibilityNote,
-            mappedBones: inspection.mappedBones,
-          });
-          if (inspection.isCompatibleRig) {
-            setAvatarConfig('selectedAvatarId', 'custom-glb');
-          }
-        },
-        (err) => {
-          setGlbError(err instanceof Error ? err.message : 'Failed to parse GLB/GLTF file.');
-        }
-      );
-    } catch (err) {
-      setGlbError(err instanceof Error ? err.message : 'Unable to read GLB file.');
-    }
-  };
 
   const handleCalibrate = async () => {
     const res = await calibrateSession(frame);
@@ -173,59 +135,26 @@ const PreviewAvatarStudio: React.FC = () => {
             <div className="h-px bg-[var(--mf-border)]" />
 
             {/* GLB / GLTF Importer */}
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2"
+              onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (event.dataTransfer.files.length === 1) importAvatar(event.dataTransfer.files[0]);
+              }}>
               <div className="text-[11px] font-semibold text-[var(--mf-text-muted)]">
                 Custom GLB / GLTF Model
               </div>
               <Button variant="secondary" size="sm" onClick={() => glbInputRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5" />
-                Import GLB / GLTF
+                Import Avatar
               </Button>
               <input
                 ref={glbInputRef}
                 type="file"
                 accept=".glb,.gltf"
                 className="hidden"
-                onChange={(e) => void handleGlbUpload(e)}
+                onChange={(event) => { const file = event.target.files?.[0]; if (file) importAvatar(file); }}
               />
-
-              {glbError && (
-                <div className="rounded border border-[#D93829] bg-[#D93829]/10 p-2 text-[11px] text-[var(--mf-text)]">
-                  {glbError}
-                </div>
-              )}
-
-              {customGlb && (
-                <div
-                  className={`rounded-md border p-2.5 text-[11px] ${
-                    customGlb.isCompatibleRig
-                      ? 'border-[#B9F568]/60 bg-[#B9F568]/10'
-                      : 'border-[#F59E0B]/60 bg-[#F59E0B]/10'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-[var(--mf-text)]">
-                    {customGlb.isCompatibleRig ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#4D8B16] dark:text-[#B9F568]" />
-                    ) : (
-                      <AlertTriangle className="h-3.5 w-3.5 text-[#F59E0B]" />
-                    )}
-                    <span className="truncate">{customGlb.name}</span>
-                  </div>
-                  <p className="mt-1 text-[var(--mf-text-muted)] leading-snug">
-                    {customGlb.compatibilityNote}
-                  </p>
-                  {customGlb.isCompatibleRig && (
-                    <Button
-                      size="sm"
-                      variant={selectedAvatarId === 'custom-glb' ? 'primary' : 'secondary'}
-                      className="mt-2 w-full"
-                      onClick={() => setAvatarConfig('selectedAvatarId', 'custom-glb')}
-                    >
-                      Activate Imported Rig
-                    </Button>
-                  )}
-                </div>
-              )}
             </div>
           </TabsContent>
 

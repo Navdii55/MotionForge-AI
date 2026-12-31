@@ -105,8 +105,8 @@ export class HandRetargeter {
       if (!hand) continue;
       const points = new Map([[0, hand.getWorldPosition(new Vector3())]]);
       for (const entry of AVATAR_FINGER_MAP) {
-        const finger = rig.fingers.get(entry.node);
-        if (entry.side === side && entry.segment === 0 && finger) points.set(entry.from, finger.bone.getWorldPosition(new Vector3()));
+        const finger = rig.assigned.get(entry.node);
+        if (entry.side === side && entry.segment === 0 && finger) points.set(entry.from, finger.getWorldPosition(new Vector3()));
       }
       const palm = palmFrame(points);
       if (!palm) continue;
@@ -118,7 +118,9 @@ export class HandRetargeter {
         const { bone, tip } = finger;
         const inverse = bone.parent!.getWorldQuaternion(new Quaternion()).invert();
         const spread = palmar.clone().applyQuaternion(inverse);
-        const forward = tip.getWorldPosition(new Vector3()).sub(bone.getWorldPosition(new Vector3())).normalize().applyQuaternion(inverse);
+        const origin = bone.getWorldPosition(new Vector3());
+        const forward = tip ? tip.getWorldPosition(new Vector3()).sub(origin) : origin.sub(bone.parent!.getWorldPosition(new Vector3()));
+        forward.normalize().applyQuaternion(inverse);
         const bend = forward.cross(spread).normalize();
         if (bend.lengthSq() < .5) continue;
         this.joints.push({ mapping, bone, rest: bone.quaternion.clone(), goal: bone.quaternion.clone(),

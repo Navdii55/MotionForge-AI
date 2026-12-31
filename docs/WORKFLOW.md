@@ -15,6 +15,8 @@ Select file → validate size/format/decode → create processing job → proces
 Explicit Preview selection → load deterministic sample motion → render actual 3D rig → exercise timeline and controls. Label all sample metrics and exports as demo. No live inference claim. Preview does not require backend or camera. Stop active live session before switching.
 
 ## Retargeting
+
+Import a weighted humanoid GLB or self-contained GLTF locally in Avatar Studio. Review required and optional mapping coverage and resolve missing or incorrect roles in the inspector. An avatar switch or mapping edit clears performer calibration while the shared Live session continues. A compatible body rig can be used with partial or absent finger mapping. Reset restores the bundled Quaternius avatar.
 In Avatar Mode, capture a clear neutral performer reference for the active Live session. With hand tracking enabled, leave both hands open in the same calibration pose. The viewport reads canonical or stabilized body and hand points from the shared stream and uses the anatomical hand namespaces. A reliable calibrated palm drives each wrist; otherwise the body landmarks provide the wrist aim. The 30 mapped finger joints use bounded parent-local rotations relative to the neutral hand. Optional two-bone IK preserves segment lengths. Root movement uses calibrated image-space offsets and foot locking uses confidence and motion near the neutral floor estimate. Low-confidence joints briefly hold their last rotation and blend toward rest. Preview mirroring is independent, and Avatar Mode leaves capture running.
 
 ## Editing/export

@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { Bone, Object3D } from 'three';
 import { HUMANOID_BONE_HIERARCHY } from '../data/skeletonTopology.ts';
-import { trackingAnchor } from './avatarRig.ts';
+import { AVATAR_FINGER_MAP, trackingAnchor } from './avatarRig.ts';
 import type { inspectAvatarRig } from './avatarRig.ts';
 import { calibrateHands, HandRetargeter, observeHand } from './handRetarget.ts';
 import type { HandReferences } from './handRetarget.ts';
@@ -135,8 +135,8 @@ export class BodyRetargeter {
       const bone = rig.mappedNodes.get(role);
       if (!bone?.parent) continue;
       const child = aimBones.get(role);
-      const endpoint = child ? rig.mappedNodes.get(child) : role === 'left_hand' || role === 'right_hand'
-        ? bone.getObjectByName(`middle_01_${role === 'left_hand' ? 'l' : 'r'}`) : undefined;
+      const middle = AVATAR_FINGER_MAP.find(({ from, side }) => from === 9 && role === `${side}_hand`);
+      const endpoint = child ? rig.mappedNodes.get(child) : middle ? rig.assigned.get(middle.node) : undefined;
       const axis = endpoint ? unit(endpoint.getWorldPosition(new Vector3()).sub(bone.getWorldPosition(new Vector3()))) : null;
       axis?.applyQuaternion(bone.parent.getWorldQuaternion(new Quaternion()).invert());
       this.joints.push({ role, bone, local: bone.quaternion.clone(), world: bone.getWorldQuaternion(new Quaternion()),
