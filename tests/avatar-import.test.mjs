@@ -169,3 +169,34 @@ test('switching releases every old geometry, material, texture and decoded image
   second.dispose();
   assert.equal(closed - start, metadata.images.length * 2);
 });
+
+test('normalized root travel and limb retargeting are independent of exported avatar units', async () => {
+  const neutral = { 0:[0,.7,.1], 7:[.08,.7,0], 8:[-.08,.7,0], 11:[.2,.5,0], 12:[-.2,.5,0],
+    13:[.23,.25,0], 14:[-.23,.25,0], 15:[.24,0,0], 16:[-.24,0,0],
+    23:[.12,0,0], 24:[-.12,0,0], 25:[.12,-.4,0], 26:[-.12,-.4,0], 27:[.12,-.8,0], 28:[-.12,-.8,0] };
+  const images = { 11:[.6,.35,0], 12:[.4,.35,0], 23:[.55,.6,0], 24:[.45,.6,0] };
+  const packet = (delta, changes = {}) => ({ tracking: 'tracked', session_id: 'same-camera', hands: {},
+    smoothing: { enabled: false }, body: Object.entries({ ...neutral, ...changes }).map(([id, canonical]) => ({
+      id: +id, canonical, valid: true, visibility: .98,
+      image: images[id] ? [images[id][0], images[id][1] + delta, 0] : null,
+    })) });
+  const reference = calibratePerformer(packet(0));
+  const move = packet(-.18, { 25: [.12, -.17, .3], 27: [.12, -.5, .44] });
+  const results = [];
+  for (const units of [.007, 120]) {
+    const owner = await loadAvatar(glb(), 'scaled.glb');
+    try {
+      owner.scene.scale.setScalar(units);
+      const { driver, rig } = prepareAvatar(owner, true);
+      const hips = rig.mappedNodes.get('hips');
+      const foot = rig.mappedNodes.get('left_foot');
+      const initialHeight = hips.getWorldPosition(new Vector3()).y;
+      for (let i = 0; i < 60; i++) driver.step(move, reference, i * 16, .016, false, AVATAR_STABILIZATION);
+      results.push([hips.getWorldPosition(new Vector3()).y - initialHeight,
+        foot.getWorldPosition(new Vector3()).sub(hips.getWorldPosition(new Vector3()))]);
+    } finally { owner.dispose(); }
+  }
+  assert.ok(results[0][0] > .18);
+  assert.ok(Math.abs(results[0][0] - results[1][0]) < .002);
+  assert.ok(results[0][1].distanceTo(results[1][1]) < .002);
+});

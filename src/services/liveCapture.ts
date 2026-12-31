@@ -249,6 +249,7 @@ export function liveCaptureActions(set: (patch: Partial<StudioState>) => void, g
           return true;
         }
         set({ liveError: message(error), liveCaptureActive: Boolean(owner) });
+        if (owner?.id === id) connect(get().liveRaw);
         return false;
       } finally {
         set({ liveBusy: null });

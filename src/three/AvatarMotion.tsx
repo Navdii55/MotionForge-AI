@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { BufferAttribute, DynamicDrawUsage, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Matrix4, Vector3 } from 'three';
 import type { Mesh, Object3D } from 'three';
 import { liveFrames } from '../services/liveCapture';
 import { MAX_POSE_AGE_MS } from './bodyRetarget';
@@ -26,7 +26,11 @@ export function AvatarMotion({ scene, rig, driver, reference, selected, debug, f
   const invalidate = useThree((state) => state.invalidate);
   const marker = useRef<Mesh>(null);
   const vertex = useMemo(() => new Vector3(), []);
+  const toOverlay = useMemo(() => new Matrix4(), []);
   const links = useMemo(() => new BufferAttribute(rig.links.slice(), 3).setUsage(DynamicDrawUsage), [rig]);
+  const overlay = useMemo(() => new BufferGeometry().setAttribute('position', links), [links]);
+  // Keep the attribute attached when Three.js releases the geometry's GPU buffer.
+  useEffect(() => () => overlay.dispose(), [overlay]);
 
   useEffect(() => {
     driver?.reset();
@@ -36,7 +40,8 @@ export function AvatarMotion({ scene, rig, driver, reference, selected, debug, f
     const onPose = () => {
       clearTimeout(expiry);
       invalidate();
-      if (liveFrames.pose) expiry = setTimeout(() => invalidate(), MAX_POSE_AGE_MS + 1);
+      if (liveFrames.pose) expiry = setTimeout(() => invalidate(),
+        Math.max(0, liveFrames.receivedAt + MAX_POSE_AGE_MS - performance.now()) + 1);
     };
     liveFrames.renderListeners.add(onPose);
     onPose();
@@ -54,15 +59,16 @@ export function AvatarMotion({ scene, rig, driver, reference, selected, debug, f
     if (reference && driver?.step(pose, reference, now, dt, handsEnabled, stabilization)) invalidate();
     if (!debug || !scene.parent) return;
     scene.updateWorldMatrix(true, true);
+    toOverlay.copy(scene.parent.matrixWorld).invert();
     let index = 0;
     for (const [parent, child] of rig.edges) {
-      scene.parent.worldToLocal(parent.getWorldPosition(vertex));
+      vertex.setFromMatrixPosition(parent.matrixWorld).applyMatrix4(toOverlay);
       links.setXYZ(index++, vertex.x, vertex.y, vertex.z);
-      scene.parent.worldToLocal(child.getWorldPosition(vertex));
+      vertex.setFromMatrixPosition(child.matrixWorld).applyMatrix4(toOverlay);
       links.setXYZ(index++, vertex.x, vertex.y, vertex.z);
     }
     links.needsUpdate = true;
-    if (marker.current && selected) scene.parent.worldToLocal(selected.getWorldPosition(marker.current.position));
+    if (marker.current && selected) marker.current.position.setFromMatrixPosition(selected.matrixWorld).applyMatrix4(toOverlay);
   });
 
   return (
@@ -70,7 +76,7 @@ export function AvatarMotion({ scene, rig, driver, reference, selected, debug, f
       <primitive object={scene} dispose={null} />
       {debug && (
         <lineSegments renderOrder={2} frustumCulled={false}>
-          <bufferGeometry><primitive object={links} attach="attributes-position" /></bufferGeometry>
+          <primitive object={overlay} attach="geometry" />
           <lineBasicMaterial color={overlayColor} depthTest={false} depthWrite={false} />
         </lineSegments>
       )}

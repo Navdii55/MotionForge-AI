@@ -254,16 +254,18 @@ export async function loadAvatar(file: ArrayBuffer, name: string): Promise<Avata
 export function prepareAvatar(asset: AvatarAsset, custom: boolean, assignments: AvatarAssignments = {}) {
   const scene = new Group();
   scene.add(asset.scene);
-  let rig = inspectAvatarRig(scene, AVATAR_BODY_MAP, assignments);
+  const rig = inspectAvatarRig(scene, AVATAR_BODY_MAP, assignments);
   if (custom && rig.reference) {
     scene.quaternion.copy(new Quaternion(...rig.reference.canonicalToRig).invert());
-    rig = inspectAvatarRig(scene, AVATAR_BODY_MAP, assignments);
   }
   const bounds = new Box3().setFromObject(scene, true);
   const size = bounds.getSize(new Vector3());
   check(size.toArray().every(Number.isFinite) && size.y > 1e-5, 'The avatar has invalid bounds.');
   const center = bounds.getCenter(new Vector3());
   const scale = 1.8 / Math.max(size.y, size.x * .75, size.z);
-  return { scene, rig, driver: rig.capabilities.body ? new BodyRetargeter(scene, rig) : null, scale,
+  // Keep render-space and solver-space lengths in the same units for tiny and large source rigs.
+  scene.scale.setScalar(scale);
+  const normalized = inspectAvatarRig(scene, AVATAR_BODY_MAP, assignments);
+  return { scene, rig: normalized, driver: normalized.capabilities.body ? new BodyRetargeter(scene, normalized) : null, scale: 1,
     offset: new Vector3(-center.x * scale, -bounds.min.y * scale, -center.z * scale).toArray() };
 }

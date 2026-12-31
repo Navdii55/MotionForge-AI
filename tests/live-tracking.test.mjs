@@ -92,6 +92,7 @@ test('validates v2 with sparse reordered joints, distinct finger namespaces and 
 
 class FakeSocket {
   static CLOSING = 2;
+  static CLOSED = 3;
   static connections = [];
   readyState = 1;
   constructor(url) { this.url = url; FakeSocket.connections.push(this); }
@@ -156,6 +157,7 @@ test('Live session requests are scoped, stale polls stay out, and Preview exits 
   let conflict = true;
   let stopped = 0;
   let rejectCalibration = false;
+  let rejectStop = true;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const path = url.pathname;
     const data = init.body ? JSON.parse(init.body) : null;
@@ -166,6 +168,7 @@ test('Live session requests are scoped, stale polls stay out, and Preview exits 
     }
     if (path.endsWith('/stop')) {
       assert.equal(data.session_id, remote.session_id);
+      if (rejectStop) return Response.json({ code: 'STOP_FAILED', message: 'Camera is still running.' }, { status: 503 });
       stopped++;
       return Response.json(remote = idle);
     }
@@ -208,6 +211,15 @@ test('Live session requests are scoped, stale polls stay out, and Preview exits 
   assert((await store.getState().calibrateLive()).ok);
   rejectCalibration = true;
   assert.deepEqual(await store.getState().calibrateLive(), { ok: false, message: 'Show both hips.' });
+  assert.equal(await store.getState().stopLiveCapture(), false);
+  assert.equal(store.getState().liveSessionId, owned);
+  assert.equal(store.getState().liveCaptureActive, true);
+  const resumed = FakeSocket.connections.at(-1);
+  assert.notEqual(resumed, ws);
+  assert.equal(ws.readyState, FakeSocket.CLOSED);
+  resumed.emit(frame(4, owned));
+  assert.equal(liveFrames.pose?.seq, 4);
+  rejectStop = false;
   await store.getState().setMode('preview');
   assert.equal(stopped, 1);
   assert.equal(store.getState().liveSessionId, null);

@@ -349,7 +349,7 @@ Open [MotionForge AI](http://127.0.0.1:3000). The backend origin defaults to `VI
 
 Live charts use a rolling 60-sample buffer in memory. Backend capture and processed FPS, browser WebSocket receive FPS, and visible Three.js render FPS are distinct. Capture-to-skeleton timing starts when the camera driver delivers the frame. MJPEG and pose frames can be dropped independently. Tracking loss clears geometry and Live poses are not stored or replaced by demo motion. Browser Preview may still use its opt-in camera.
 
-The local API keeps its loopback, camera allowlist, origin and stream limits. Remote deployment requires authentication and transport security. Live avatar retargeting, face tracking, recording, library persistence, video upload, and Live exports remain unavailable. [API and wire contract](docs/BACKEND_SCHEMA.md)
+The local API keeps its loopback, camera allowlist, origin and stream limits. Remote deployment requires authentication and transport security. Phase 6 adds avatar retargeting in Avatar Mode. Live face tracking, recording, library persistence, video upload and exports remain unavailable. [API and wire contract](docs/BACKEND_SCHEMA.md)
 
 ### Measured Phase 5 results
 
@@ -441,6 +441,22 @@ Use **Import Avatar** in Avatar Studio or drag one avatar file onto the import a
 The mapping panel reports coverage out of 21 body roles and 30 finger roles. Hips, spine and both arm and leg chains are required for full-body retargeting. Chest, neck, head, clavicles, toes and fingers are optional. Mixamo names and Blender-style side suffixes are recognized. To correct a mapping, select a role under **Mapped bone**, then choose an available **Assign skin bone** entry. Incompatible ancestry and duplicate bindings cannot drive the rig. A rig missing optional finger chains still supports body motion.
 
 The studio frames and orients the custom model from its mapped rest skeleton. A-poses and T-poses use their original geometry, materials and bone lengths. After import, a mapping edit, or **Reset to Default Avatar**, click **Calibrate** again before starting retargeting. An active Live session stays open while the avatar changes. Imports stay in the current Avatar Mode visit. Embedded animation clips and compressed mesh or texture extensions are outside this phase.
+
+## Phase 6 final acceptance
+
+Avatar Mode shares the Live capture session across Performance, Balanced and Quality. It retargets the body, wrists and mapped fingers, with optional limb IK, camera-relative pelvis motion and level-ground foot locking. Use the bundled Quaternius avatar or a weighted humanoid in A-pose or T-pose with a compatible skeleton and positive uniform scale. Imports support embedded GLB or GLTF, up to 32 MiB, 250,000 vertices and PNG or JPEG textures up to 2048 × 2048 and 16 megapixels total.
+
+Run this checklist with a physical webcam, a stationary camera and a clear, level area:
+
+1. Start Live Capture with **Track hands** on. Open **Avatar Mode** and confirm the existing session stays active. Face the camera in a neutral stance with straight legs, arms at your sides, and both palms open and visible. Click **Calibrate**, check both hand readiness labels, then click **Start Retargeting**.
+2. Raise each arm, bend your elbows, turn your wrists and make different finger gestures with each hand. Squat with both feet planted, lift one leg and take a sideways step. Compare Foot Locking on and off. With the rig overlay visible, check elbow and knee direction and whether the planted foot releases when you step.
+3. Hide one hand, then step out of frame and return. Check that missing joints blend toward rest and motion recovers. Disconnect and reconnect the webcam. Confirm the failed capture clears and that a new capture can start after reconnecting.
+4. Import a supported GLB or GLTF, correct a missing mapping if needed, and confirm you must recalibrate. Repeat after **Reset to Default Avatar**. A rejected file should leave the current rig and calibration usable.
+5. Restart capture with each processing preset through **Restart with settings**. Confirm capture uses the new preset, the old session ends, and a fresh avatar calibration works. Stop capture, then return to Preview Mode.
+
+Webcam occlusion and monocular depth error can affect limb placement and hand visibility. Root translation is a bounded image-space estimate with no forward travel or absolute room position. Foot locking assumes level ground and can release during rapid or uncertain motion. Imports are local to the current Avatar Mode visit. The prerecorded integration check and scripted calibration fixtures do not replace the physical checklist.
+
+In the headless Edge acceptance run with prerecorded input and genuine backend inference, the backend reported 11.70, 11.37 and 7.11 processed FPS in Performance, Balanced and Quality. Each snapshot showed one pose socket, one queued capture frame and zero queued stream frames. Two successive model swaps returned to the same observed WebGL counts of 52 buffers and 20 textures. These are short fixture observations, with no physical camera, RTX 2050 throughput or sensor-to-display latency measurement.
 
 ## Operating Modes
 
