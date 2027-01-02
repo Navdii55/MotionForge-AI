@@ -1,8 +1,132 @@
+<div align="center">
+
 # MotionForge AI
 
-**Your Movement. Digital Reality.**
+### Your Movement. Digital Reality.
 
-MotionForge AI is a markerless motion capture and 3D character animation studio. The React, TypeScript, and Three.js frontend includes deterministic Preview sequences, an articulated 21-bone humanoid rig, a 33-landmark skeleton inspector, a timeline editor, analytics, and local library persistence. The Python backend provides the health endpoint and a standalone CPU diagnostic for body and finger tracking with unified 3D reconstruction.
+**Markerless motion capture • 3D character animation • Real-time avatar retargeting**
+
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![React](https://img.shields.io/badge/React-19-20232A?style=for-the-badge&logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-111111?style=for-the-badge&logo=threedotjs)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)
+![MediaPipe](https://img.shields.io/badge/MediaPipe-Tracking-0097A7?style=for-the-badge)
+
+![Phase](https://img.shields.io/badge/Phase-6.6%20Implemented-16a34a?style=flat-square)
+![Backend tests](https://img.shields.io/badge/Backend%20tests-70%20passed-16a34a?style=flat-square)
+![Frontend tests](https://img.shields.io/badge/Frontend%20tests-33%20passed-16a34a?style=flat-square)
+![Acceptance](https://img.shields.io/badge/Physical%20webcam%20acceptance-Pending-orange?style=flat-square)
+
+[Features](#key-features) • [Architecture](#system-architecture) • [Quick Start](#quick-start) • [Avatar Guide](#avatar-quick-guide) • [Benchmarks](#performance-and-validation) • [Roadmap](#development-roadmap) • [Documentation](#project-documentation)
+
+</div>
+
+---
+
+## Overview
+
+MotionForge AI transforms ordinary camera input into estimated 3D body and hand motion and transfers it onto rigged humanoid characters. It combines a local Python computer vision engine with a React and Three.js animation studio, without requiring wearable motion capture markers.
+
+Phase 6.6 integrates body and finger retargeting, limb inverse kinematics, camera-relative root motion, foot locking and local custom avatar import. Preview Mode also offers deterministic animation sequences, timeline editing, analytics and local persistence independently of the backend.
+
+## Key features
+
+| Capability | What it delivers |
+|---|---|
+| Body tracking | 33 body landmarks and hip-relative 3D reconstruction |
+| Hand tracking | 21 landmarks per hand; up to 75 total body and hand landmarks |
+| Avatar retargeting | 21 body roles and 30 rotating finger bones on the bundled rig |
+| Motion stabilization | One Euro filtering, confidence gating and tracking-loss recovery |
+| Limb IK | Two-bone solving with fixed limb lengths and reach limits |
+| Root motion and foot locking | Bounded lateral/vertical motion and estimated level-ground contact |
+| Custom avatars | Local GLB/GLTF import, automatic and manual bone mapping |
+| Live streaming | Shared FastAPI worker, compact WebSocket v2 and MJPEG preview |
+| Preview studio | Deterministic sequences, timeline, analytics, IndexedDB and JSON/CSV export |
+
+## System architecture
+
+```mermaid
+flowchart TD
+    A[Camera or diagnostic video] --> B[OpenCV capture]
+    B --> C[MediaPipe pose and hand inference]
+    C --> D[Canonical 3D reconstruction]
+    D --> E[Temporal stabilization]
+    E --> F[FastAPI shared tracking worker]
+    F --> G[WebSocket pose stream]
+    F --> H[MJPEG preview]
+    G --> I[React and Three.js studio]
+    H --> I
+    I --> J[Body and finger retargeting]
+    K[Local rigged GLB or GLTF] --> J
+    J --> L[IK, root motion and foot locking]
+    L --> M[Animated humanoid]
+    I --> N[Live analytics and skeleton inspection]
+```
+
+Video input above refers to diagnostic/fixture processing; Live browser video upload is not implemented.
+
+## Avatar quick guide
+
+1. Install the dependencies and tracking models using [Quick Start](#quick-start) and [model setup](#phase-11-body-and-hand-tracking-cli).
+2. Start FastAPI and Vite, select **Live AI**, enable **Track hands**, and start capture.
+3. Open **Avatar Mode**. Stand fully visible with arms at your sides and both palms open.
+4. Select **Calibrate**, check hand readiness, then **Start Retargeting**.
+5. Try **Limb IK**, **Root Motion**, **Foot Locking**, and the rig inspector.
+6. Optionally import a compatible avatar, review mapping coverage and recalibrate.
+
+<details>
+<summary><b>Custom avatar compatibility</b></summary>
+
+- glTF 2.0 GLB or self-contained GLTF; embedded PNG/JPEG textures only.
+- Maximum 32 MiB, 250,000 rendered vertices, 2048 × 2048 per texture and 16 megapixels total.
+- Weighted humanoid skeleton with positive uniform joint scales; A-pose or T-pose.
+- Required hips, spine and bilateral arm/leg chains; fingers and other optional roles may be absent.
+- Mixamo and Blender-style names are recognized; manual mapping is supported.
+- No external asset references, compressed assets or embedded animation playback in this phase.
+- Imports remain local to the current Avatar Mode visit.
+
+</details>
+
+## Performance and validation
+
+| Metric | Latest reported result |
+|---|---:|
+| Backend tests | 70 passed |
+| Frontend tests | 33 passed |
+| Default avatar body mapping | 21/21 |
+| Default avatar finger mapping | 30/30 |
+| Default avatar skin joints | 65 |
+
+| Phase 6.6 preset | Prerecorded backend processed FPS |
+|---|---:|
+| Performance | 11.70 |
+| Balanced | 11.37 |
+| Quality | 7.11 |
+
+These are reported short prerecorded integration measurements, not physical webcam or RTX 2050 rendering benchmarks. Physical acceptance and sensor-to-display latency remain unverified. See [Phase 6 final acceptance](#phase-6-final-acceptance) and [Phase 5.1 latency](#phase-51-live-latency) for detailed results.
+
+## Development roadmap
+
+- [x] Phase 0 — Application foundation
+- [x] Phase 1 / 1.1 — Body and hand tracking
+- [x] Phase 2 — Unified 3D reconstruction
+- [x] Phase 3 — Motion stabilization
+- [x] Phase 4 — Backend capture and streaming
+- [x] Phase 5 / 5.1 — Live AI integration and latency refinement
+- [x] Phase 6.1 — Avatar foundation
+- [x] Phase 6.2 — Body retargeting
+- [x] Phase 6.3 — Hand and finger retargeting
+- [x] Phase 6.4 — IK, root motion and foot locking
+- [x] Phase 6.5 — Custom avatar import
+- [x] Phase 6.6 — Integration and regression validation
+- [ ] Physical webcam acceptance
+- [ ] Phase 7 — Live motion recording and editing (planned)
+- [ ] Phase 8 — Animation export and Blender integration (planned)
+- [ ] Phase 9 — Packaging and deployment (planned)
+
+---
 
 ## Tech Stack
 
@@ -65,6 +189,9 @@ VITE_API_URL="http://127.0.0.1:8000"
 `MOTIONFORGE_CAMERA_INDICES` defaults to `0`. Configure a comma-separated list of local indices from 0 through 15. The device endpoint reports that list without opening the camera.
 
 ## Phase 1.1 body and hand tracking CLI
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Download the official [Pose Landmarker models](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker#models) and [Hand Landmarker model](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker#models) to the Git-ignored model directory. Lite is sufficient for body-only tracking. Full is optional for Quality, and the hand model is required for `--hands`. The checksums apply to the exact URLs below. The Pose Full bundle tested from Google Storage has a different digest from its model-card mirror.
 
@@ -153,7 +280,12 @@ Performance met the 20–30 processed FPS target in this pass. At 720p, Full too
 
 For an interactive check, run the Performance `--hands` command above. In a clear area, stand and walk, raise both palms, move individual fingers, open and close each hand, cross your arms, and turn sideways. Try controlled arm gestures and kicks at a comfortable speed. Step out of frame and re-enter, then verify that missing overlays clear and both anatomical colors stay the same after pressing M. Resize the window, try F, L, B, I, C, H, 1/2/3 and R, then use Q or Esc and reopen the camera to confirm release. If the camera fails to open, check Windows desktop camera access and close other camera apps before trying again.
 
+</details>
+
 ## Phase 2 unified 3D diagnostic
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Install the Python requirements and download the Lite and hand tasks using the commands above. The OpenCV window shows the 2D source beside the 3D skeleton for the exact same frame. OpenCV handles the window, and existing OpenCV and NumPy dependencies draw the perspective view without a second graphics toolkit.
 
@@ -208,7 +340,12 @@ Phase 1.1 measured **26.3 / 23.7**, **25.9 / 29.4**, and **29.3 / 19.7** process
 
 A separate prerecorded test held a [public full-body photo with both hands visible](https://dobayouyoga.com/goddess/) for every frame at 1024×956. Genuine Full pose and hand inference aligned both hands to their matching body wrists on **60/60** measured frames. It processed **6.1 FPS**, dropped **0** frames, and used **256.2 MiB** peak working set. Body inference was **51.2 / 75.1 ms**, hand inference **68.3 / 108.0 ms**, 3D reconstruction **1.2 / 1.8 ms**, and rasterization **21.8 / 30.2 ms** (median / p95). This fixture measures sustained visibility on a still subject.
 
+</details>
+
 ## Phase 3 motion stabilization
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 The 3D diagnostic defaults to **Balanced** smoothing, independently of the capture/pose quality preset. The camera panel shows the original 2D MediaPipe detections. In 3D, **Raw** means the original Phase 2 canonical reconstruction. **Filtered** uses the same coordinate system and frame IDs with the improved positions and recomputed bones, angles, and orientation bases. **Overlay** shows the filtered skeleton in the usual anatomical colors and the raw skeleton as thin muted lines. Select a joint to see both canonical positions and the available angle estimates.
 
@@ -277,7 +414,12 @@ The two webcam trials used identical capture and inference settings, with 15 war
 
 The seven-result native window smoke test exercised **S/P/G/K**, inspection, and Escape. Display submission and event processing measured 4.40 / 21.76 ms p50/p95 in that short interactive sample.
 
+</details>
+
 ## Phase 4 backend tracking and streaming
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 A dedicated worker owns one camera per API process and shares capture, CPU inference, reconstruction, calibration and stabilization. Run a single Uvicorn worker. The standalone diagnostic and other camera applications can use that camera after the API reaches `IDLE`.
 
@@ -326,7 +468,12 @@ A separate Uvicorn Sans-I/O run fed a 1024×956 prerecorded full-body fixture th
 
 To repeat the camera comparison under a consistent lighting and pose setup, run the diagnostic sequentially with `--benchmark --websockets 0 --previews 0`, `--benchmark --websockets 1 --previews 0`, and `--benchmark --websockets 2 --previews 2`. Run the standalone command with `--reconstruct --headless --warmup-frames 10 --frames 60` in place of `--view-3d`. Camera acquisition varies with exposure and driver settings. The reported capture-to-skeleton time starts when the driver delivers a frame. Independent preview and pose transports may skip different frames.
 
+</details>
+
 ## Phase 5 Live AI in the browser
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Use Python 3.12 and Node.js 22. From the repository root, install the dependencies and models using the setup sections above. Start FastAPI in one PowerShell window and Vite in another.
 
@@ -349,7 +496,7 @@ Open [MotionForge AI](http://127.0.0.1:3000). The backend origin defaults to `VI
 
 Live charts use a rolling 60-sample buffer in memory. Backend capture and processed FPS, browser WebSocket receive FPS, and visible Three.js render FPS are distinct. Capture-to-skeleton timing starts when the camera driver delivers the frame. MJPEG and pose frames can be dropped independently. Tracking loss clears geometry and Live poses are not stored or replaced by demo motion. Browser Preview may still use its opt-in camera.
 
-The local API keeps its loopback, camera allowlist, origin and stream limits. Remote deployment requires authentication and transport security. Phase 6 adds avatar retargeting in Avatar Mode. Live face tracking, recording, library persistence, video upload and exports remain unavailable. [API and wire contract](docs/BACKEND_SCHEMA.md)
+The local API keeps its loopback, camera allowlist, origin and stream limits. Remote deployment requires authentication and transport security. Phase 6 implements avatar retargeting in Avatar Mode. Live face tracking, recording, library persistence, video upload and exports remain unavailable. [API and wire contract](docs/BACKEND_SCHEMA.md)
 
 ### Measured Phase 5 results
 
@@ -367,7 +514,12 @@ The physical webcam delivered MJPEG at 640×480 in Performance with 3.37 process
 
 The separate user-reported Phase 4 Quality diagnostic reached 26.19 processed FPS at 1280×720 with 300/300 frames detecting a body, 17 drops and 35.678 ms capture-to-skeleton processing. Each hand individually reached 21 landmarks. That diagnostic did not establish simultaneous valid full-body and two-hand throughput. The Phase 5 prerecorded fixture exercised simultaneous reconstruction and calibration rejection. Mocked neutral-pose tests exercised successful calibration.
 
+</details>
+
 ## Phase 5.1 Live latency
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 The camera and each stream subscriber have one waiting slot. An incoming frame replaces the waiting frame when a consumer falls behind. The worker drops camera frames that have waited more than 250 ms and skips transport packets over 500 ms old. These ages start when the camera driver delivers the frame.
 
@@ -402,7 +554,12 @@ npm run build
 
 Use the Phase 5 startup commands above. In **Live Capture**, switch between Performance and Quality with **Restart with settings**. Toggle both camera overlays off for a clean feed, then back on to check matching landmark overlays. Open **Motion Analytics** and check the queue and latency readings. Leave the frame, re-enter, and stop capture to verify recovery and release.
 
+</details>
+
 ## Phase 6.1 Avatar Mode
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Choose **Avatar Mode** in the top bar to open the bundled Quaternius Superhero Male rig. The studio uses the asset's neutral rest pose. Use the camera view selector or drag to orbit, zoom or pan. **Reset Camera** restores the perspective view. **Rig Overlay** draws the skin's actual bone hierarchy. Select a mapped body bone to inspect its rig joint, actual parent, source landmark anchor, and parent-local rest rotation. **Exit Avatar Mode** returns to the existing Avatar Studio view and keeps the current capture session.
 
@@ -410,7 +567,12 @@ The asset is a 2 MB skinned GLB licensed under CC0 1.0. It has 65 skin joints an
 
 At load, the studio captures each mapped joint's rest translation and parent-local quaternion in xyzw order. It checks actual skin membership and ancestry, including intervening bones. The rig reference uses pelvis as the origin, anatomical right-to-left hips for the lateral axis, pelvis-to-neck for up, and lateral × up for forward. The orthonormal right-handed basis gives a proper rotation from `RH_Y_UP_HIP_RELATIVE` into the rig. Apply it to a canonical meter-space point and add the rig pelvis position. Preview mirroring never enters this conversion. Grounding and scaling the displayed model to 1.8 m are viewport transforms.
 
+</details>
+
 ## Phase 6.2 Live body retargeting
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Start the backend and Vite with the Phase 5 commands above. In **Live AI**, start capture with any tracking preset, then open **Avatar Mode**. Step back until your whole body is visible, face the camera, keep your legs straight and relax your arms at your sides. Click **Calibrate**, then **Start Retargeting**. This performer reference is separate from backend bone-length calibration. It applies to the current capture session.
 
@@ -418,7 +580,12 @@ Raise each arm in turn, bend both elbows, squat, and lift each leg. Turn on **Ri
 
 The viewer uses stabilized body points when available and converts anatomical directions into parent-local quaternions using the bundled rig's rest transforms. Segment swing provides the wrist fallback and drives limbs when Limb IK is disabled. Toes follow their feet.
 
+</details>
+
 ## Phase 6.3 Live hand retargeting
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Enable hand tracking in Live Capture and leave **Hand Retargeting** enabled in Avatar Mode. During **Calibrate**, stand in the same neutral body pose with both hands open at your sides, palms facing the camera and fingers visible. Each hand calibrates independently. Check the Left and Right readiness labels and recalibrate if a hand is missing. Body retargeting remains available with either hand uncalibrated.
 
@@ -426,7 +593,12 @@ Select **Start Retargeting**. Try an open palm, fist, index point, peace sign, t
 
 The rig maps three rotating segments per digit across both hands, with the ten leaf bones used as fingertip endpoints. Each wrist uses the reconstructed palm orientation when reliable. Parent-local finger bend and spread are measured relative to the open-hand reference and limited before interpolation. A missing or weak hand briefly holds its finger rotations, then eases to rest. Occlusion, depth error and sparsely sampled hands can reduce fidelity. Thumb opposition and axial roll are approximate.
 
+</details>
+
 ## Phase 6.4 Avatar motion stabilization
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Start Live Capture with a stationary camera and calibrate in Avatar Mode while standing on level ground, with hips, shoulders and feet visible. **Limb IK**, **Root Motion** and **Foot Locking** are independently configurable. Foot Locking requires Limb IK. The two-bone solver uses the avatar's fixed segment lengths, limits elbow and knee bend, and clamps unreachable targets.
 
@@ -434,7 +606,12 @@ Compare the controls while reaching and bending your elbows, squatting with both
 
 Root Motion estimates bounded lateral and vertical travel from the calibrated image-space pelvis and body span. Camera motion, perspective and changes in depth can affect this estimate. It does not estimate absolute room position or forward travel. Foot Locking estimates contact near the calibrated level plane and releases on motion, reach limits or low confidence. Sloped surfaces and deliberate low sliding are outside the level-ground model.
 
+</details>
+
 ## Phase 6.5 Custom avatar import
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Use **Import Avatar** in Avatar Studio or drag one avatar file onto the import area in Preview or the Avatar Mode viewport. The file stays in the browser. Use a glTF 2.0 **GLB** or **GLTF** with embedded buffers and PNG or JPEG textures. The limits are 32 MiB per file, 250,000 rendered vertices, 2,048 pixels per texture dimension and 16 megapixels across images. Apply mirrored or nonuniform armature scales before export so the joint transforms use positive uniform scales.
 
@@ -442,7 +619,12 @@ The mapping panel reports coverage out of 21 body roles and 30 finger roles. Hip
 
 The studio frames and orients the custom model from its mapped rest skeleton. A-poses and T-poses use their original geometry, materials and bone lengths. After import, a mapping edit, or **Reset to Default Avatar**, click **Calibrate** again before starting retargeting. An active Live session stays open while the avatar changes. Imports stay in the current Avatar Mode visit. Embedded animation clips and compressed mesh or texture extensions are outside this phase.
 
+</details>
+
 ## Phase 6 final acceptance
+
+<details>
+<summary>Expand technical documentation, commands and verification</summary>
 
 Avatar Mode shares the Live capture session across Performance, Balanced and Quality. It retargets the body, wrists and mapped fingers, with optional limb IK, camera-relative pelvis motion and level-ground foot locking. Use the bundled Quaternius avatar or a weighted humanoid in A-pose or T-pose with a compatible skeleton and positive uniform scale. Imports support embedded GLB or GLTF, up to 32 MiB, 250,000 vertices and PNG or JPEG textures up to 2048 × 2048 and 16 megapixels total.
 
@@ -458,6 +640,8 @@ Webcam occlusion and monocular depth error can affect limb placement and hand vi
 
 In the headless Edge acceptance run with prerecorded input and genuine backend inference, the backend reported 11.70, 11.37 and 7.11 processed FPS in Performance, Balanced and Quality. Each snapshot showed one pose socket, one queued capture frame and zero queued stream frames. Two successive model swaps returned to the same observed WebGL counts of 52 buffers and 20 textures. These are short fixture observations, with no physical camera, RTX 2050 throughput or sensor-to-display latency measurement.
 
+</details>
+
 ## Operating Modes
 
 1. **Preview Mode**
@@ -467,7 +651,7 @@ In the headless Edge acceptance run with prerecorded input and genuine backend i
    - Persists Preview recordings and export history locally in IndexedDB.
 2. **Live AI Mode**
    - Shows the connection status of the Python API and enables features only when the API advertises their capability.
-   - Phase 5 uses the local Python worker for camera capture, body and fingers, reconstruction, stabilization, calibration, and runtime analytics.
+   - Live AI uses the local Python worker for camera capture, body and fingers, reconstruction, stabilization, calibration, and runtime analytics.
 
 ## Current Limitations & Future Backend Features
 
@@ -491,3 +675,17 @@ Authoritative architecture, product, and backend contract documents are preserve
 - `docs/UI_UX.md`
 - `docs/WORKFLOW.md`
 - `docs/IMPLEMENTATION_PLAN.md`
+
+## Credits
+
+Developed by **[Nahush Thale](https://github.com/Navdii55)**.
+
+Bundled avatar: [Quaternius Superhero Male](https://quaternius.com/packs/universalbasecharacters), CC0 1.0. See [asset provenance](src/assets/avatars/SOURCE.md). The avatar license does not establish a license for the entire repository.
+
+<div align="center">
+
+**Your Movement. Digital Reality.**
+
+[Back to top](#motionforge-ai) • [GitHub repository](https://github.com/Navdii55/MotionForge-AI)
+
+</div>
